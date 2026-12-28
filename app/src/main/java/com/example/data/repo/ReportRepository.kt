@@ -7,6 +7,7 @@ import com.example.data.model.Invoice
 import com.example.data.model.InvoiceItem
 import com.example.data.model.InvoiceStatus
 import com.example.data.model.Medicine
+import com.example.data.model.PharmacySettings
 import com.example.data.model.StockMovement
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -22,6 +23,16 @@ data class BackupRestoreSummary(
     val medicinesCount: Int,
     val invoicesCount: Int,
     val movementsCount: Int,
+    val pharmacyName: String = "",
+)
+
+data class BackupPreview(
+    val medicinesCount: Int,
+    val invoicesCount: Int,
+    val movementsCount: Int,
+    val pharmacyName: String,
+    val exportedAtMillis: Long,
+    val jsonText: String,
 )
 
 class ReportRepository(
@@ -30,6 +41,7 @@ class ReportRepository(
     private val medicineDao = database.medicineDao()
     private val movementDao = database.stockMovementDao()
     private val invoiceDao = database.invoiceDao()
+    private val authDao = database.authDao()
 
     suspend fun exportInventoryCsv(context: Context): RepoResult<File> = withContext(Dispatchers.IO) {
         return@withContext try {
@@ -114,8 +126,15 @@ class ReportRepository(
             val medicines = medicineDao.getAllMedicinesSnapshot()
             val invoices = invoiceDao.getAllInvoicesSnapshot()
             val movements = movementDao.getAllMovementsSnapshot()
+            val settings = authDao.getPharmacySettings()
 
             val payload = JSONObject().apply {
+                // Only safe non-credential pharmacy metadata is exported; user password hashes remain device-local.
+                if (settings != null && settings.pharmacyName.isNotBlank()) {
+                    put("pharmacySettings", JSONObject().apply {
+                        put("pharmacyName", settings.pharmacyName)
+                    })
+                }
                 put("medicines", JSONArray().apply {
                     medicines.forEach { m ->
                         put(JSONObject().apply {
@@ -219,6 +238,43 @@ class ReportRepository(
     }
 
     /**
+     * Validates schema + SHA-256 checksum and returns summary counts without modifying the database,
+     * allowing the UI to display a clear confirmation dialog before replacing records.
+     */
+    suspend fun inspectBackupJson(jsonText: String): RepoResult<BackupPreview> =
+        withContext(Dispatchers.IO) {
+            return@withContext try {
+                val envelope = JSONObject(jsonText)
+                val schema = envelope.optInt("schemaVersion", -1)
+                if (schema != BACKUP_SCHEMA_VERSION || envelope.optString("app") != "pharmacy_erp") {
+                    return@withContext RepoResult.Error("ملف النسخة الاحتياطية غير صالح أو غير متوافق")
+                }
+                val payloadString = envelope.getString("payload")
+                val expectedHash = envelope.getString("sha256")
+                if (sha256Hex(payloadString) != expectedHash) {
+                    return@withContext RepoResult.Error("فشل التحقق من سلامة الملف (البيانات تالفة أو معدّلة)")
+                }
+                val payload = JSONObject(payloadString)
+                val medArray = payload.getJSONArray("medicines")
+                val invArray = payload.getJSONArray("invoices")
+                val mvArray = payload.getJSONArray("movements")
+                val pharmacyName = payload.optJSONObject("pharmacySettings")?.optString("pharmacyName", "").orEmpty()
+                RepoResult.Success(
+                    BackupPreview(
+                        medicinesCount = medArray.length(),
+                        invoicesCount = invArray.length(),
+                        movementsCount = mvArray.length(),
+                        pharmacyName = pharmacyName,
+                        exportedAtMillis = envelope.optLong("exportedAtMillis", 0L),
+                        jsonText = jsonText,
+                    ),
+                )
+            } catch (e: Exception) {
+                RepoResult.Error("تعذر قراءة ملف النسخة الاحتياطية: ${e.localizedMessage ?: "ملف غير صالح"}")
+            }
+        }
+
+    /**
      * Validates schema + SHA-256 checksum BEFORE opening the database transaction,
      * then atomically replaces local data so partial/corrupted files never erase records.
      */
@@ -237,6 +293,10 @@ class ReportRepository(
                 }
 
                 val payload = JSONObject(payloadString)
+                val restoredPharmacyName = payload.optJSONObject("pharmacySettings")
+                    ?.optString("pharmacyName", "")
+                    ?.trim()
+                    .orEmpty()
                 val medArray = payload.getJSONArray("medicines")
                 val invArray = payload.getJSONArray("invoices")
                 val mvArray = payload.getJSONArray("movements")
@@ -340,6 +400,15 @@ class ReportRepository(
                         invoiceDao.insertInvoiceItems(items.map { it.copy(invoiceId = insertedId) })
                     }
                     movementDao.insertMovements(movements)
+                    if (restoredPharmacyName.isNotBlank()) {
+                        val existingSettings = authDao.getPharmacySettings()
+                        authDao.upsertPharmacySettings(
+                            (existingSettings ?: PharmacySettings()).copy(
+                                id = 1,
+                                pharmacyName = restoredPharmacyName,
+                            ),
+                        )
+                    }
                 }
 
                 RepoResult.Success(
@@ -347,12 +416,51 @@ class ReportRepository(
                         medicinesCount = medicines.size,
                         invoicesCount = invoicesWithDraftItems.size,
                         movementsCount = movements.size,
+                        pharmacyName = restoredPharmacyName,
                     ),
                 )
             } catch (e: Exception) {
                 RepoResult.Error("تعذر استعادة النسخة الاحتياطية: ${e.localizedMessage ?: "ملف غير صالح"}")
             }
         }
+
+    /**
+     * Saves at most one automatic local backup per day inside app-private filesDir/auto_backups
+     * and rotates old snapshots to keep only the last 7 daily files.
+     */
+    suspend fun saveAutoBackupIfDue(context: Context): RepoResult<File?> = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val dir = File(context.filesDir, AUTO_BACKUP_DIR).apply { mkdirs() }
+            val dateStamp = SimpleDateFormat("yyyyMMdd", Locale.ENGLISH).format(Date())
+            val target = File(dir, "auto_backup_$dateStamp.json")
+            if (target.exists() && target.length() > 0L) {
+                return@withContext RepoResult.Success(null)
+            }
+            when (val res = createBackupJsonString()) {
+                is RepoResult.Success -> {
+                    target.writeText(res.value, Charsets.UTF_8)
+                    val allFiles = dir.listFiles { f -> f.isFile && f.name.startsWith("auto_backup_") && f.name.endsWith(".json") }
+                        ?.sortedByDescending { it.lastModified() }
+                        .orEmpty()
+                    allFiles.drop(MAX_AUTO_BACKUPS).forEach { it.delete() }
+                    RepoResult.Success(target)
+                }
+                is RepoResult.Error -> res
+            }
+        } catch (e: Exception) {
+            RepoResult.Error("تعذر حفظ النسخة التلقائية: ${e.localizedMessage ?: "خطأ"}")
+        }
+    }
+
+    suspend fun getLatestAutoBackupMillis(context: Context): Long = withContext(Dispatchers.IO) {
+        runCatching {
+            val dir = File(context.filesDir, AUTO_BACKUP_DIR)
+            if (!dir.exists()) return@withContext 0L
+            dir.listFiles { f -> f.isFile && f.name.startsWith("auto_backup_") && f.name.endsWith(".json") }
+                ?.maxOfOrNull { it.lastModified() }
+                ?: 0L
+        }.getOrDefault(0L)
+    }
 
     private fun sha256Hex(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
@@ -361,5 +469,7 @@ class ReportRepository(
 
     companion object {
         const val BACKUP_SCHEMA_VERSION = 1
+        private const val AUTO_BACKUP_DIR = "auto_backups"
+        private const val MAX_AUTO_BACKUPS = 7
     }
 }

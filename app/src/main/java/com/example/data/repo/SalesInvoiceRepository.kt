@@ -37,30 +37,37 @@ class SalesInvoiceRepository(
         discountAmount: Double = 0.0,
         taxRatePercent: Double = 0.0,
         note: String = "",
-        allowExpiredSale: Boolean = true,
+        allowExpiredSale: Boolean = false,
         actorName: String = "",
     ): RepoResult<InvoiceWithItems> = withContext(Dispatchers.IO) {
         if (items.isEmpty()) {
             return@withContext RepoResult.Error("سلة البيع فارغة")
+        }
+        if (discountAmount < 0.0 || !discountAmount.isFinite()) {
+            return@withContext RepoResult.Error("قيمة الخصم غير صالحة")
         }
         return@withContext try {
             val now = System.currentTimeMillis()
             val cleanNote = note.trim().ifEmpty { "فاتورة بيع وصرف من المخزون" }
             val resultInvoice = database.withTransaction {
                 val datePart = SimpleDateFormat("yyyyMMdd", Locale.ENGLISH).format(Date(now))
-                val existingNumbers = invoiceDao.getAllInvoicesSnapshot().map { it.invoice.invoiceNumber }.toSet()
-                var suffix = invoiceDao.getInvoiceCount() + 1
-                var candidateNumber = "INV-$datePart-${suffix.toString().padStart(3, '0')}"
-                while (candidateNumber in existingNumbers) {
-                    suffix++
-                    candidateNumber = "INV-$datePart-${suffix.toString().padStart(3, '0')}"
-                }
+                val prefix = "INV-$datePart-"
+                val latestNumber = invoiceDao.getLatestInvoiceNumberWithPrefix(prefix)
+                val lastSeq = latestNumber?.removePrefix(prefix)?.toIntOrNull() ?: 0
+                val candidateNumber = "$prefix${(lastSeq + 1).toString().padStart(3, '0')}"
 
-                // Step 1: validate EVERY item against InventoryRules before mutating anything
+                // Step 1: validate EVERY item against InventoryRules and price snapshot before mutating anything
                 val validatedMeds = mutableListOf<Pair<Medicine, Int>>()
                 for (req in items) {
                     val current = medicineDao.getMedicineById(req.medicineId)
                         ?: throw IllegalStateException("أحد الأصناف غير موجود في المخزون")
+                    if (req.expectedUnitSalePrice != null &&
+                        kotlin.math.abs(current.salePrice - req.expectedUnitSalePrice) > 0.009
+                    ) {
+                        throw IllegalStateException(
+                            "تغيّر سعر ${current.name} قبل الحفظ — يرجى مراجعة السلة وتأكيد الفاتورة مجدداً",
+                        )
+                    }
                     when (
                         val check = InventoryRules.validateDeduction(
                             medicineName = current.name,
@@ -76,7 +83,13 @@ class SalesInvoiceRepository(
                     }
                 }
 
-                // Step 2: calculate totals using pure domain InvoiceCalculator
+                // Step 2: calculate totals using pure domain InvoiceCalculator and verify discount bounds
+                val rawSubtotal = validatedMeds.sumOf { (med, qty) ->
+                    InvoiceCalculator.calculateLineTotal(med.salePrice, qty)
+                }
+                if (discountAmount > rawSubtotal + 0.009) {
+                    throw IllegalStateException("قيمة الخصم أكبر من إجمالي الفاتورة")
+                }
                 val calc = InvoiceCalculator.calculateTotals(
                     lines = validatedMeds.map { (med, qty) ->
                         InvoiceLineInput(qty, med.costPrice, med.salePrice)

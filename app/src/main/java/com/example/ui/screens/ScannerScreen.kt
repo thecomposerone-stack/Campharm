@@ -54,6 +54,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -84,7 +85,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.data.model.ExpiryStatus
 import com.example.data.model.Medicine
+import com.example.domain.InventoryRules
 import com.example.domain.Permission
 import com.example.ui.components.BarcodeScannerView
 import com.example.ui.components.ExpiryBadge
@@ -123,6 +126,7 @@ fun ScannerScreen(
     var permissionRequestedOnce by remember { mutableStateOf(false) }
     var torchEnabled by remember { mutableStateOf(false) }
     var showManualDialog by remember { mutableStateOf(false) }
+    var showCheckoutConfirm by remember { mutableStateOf(false) }
     var manualBarcode by remember { mutableStateOf("") }
 
     val canSell = uiState.can(Permission.SELL)
@@ -173,6 +177,48 @@ fun ScannerScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showManualDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+
+    if (showCheckoutConfirm && uiState.dispenseCart.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { showCheckoutConfirm = false },
+            title = { Text("تأكيد إصدار الفاتورة") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "سيتم خصم الكميات من المخزون وإصدار فاتورة للأصناف الممسوحة:",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text("• عدد الأصناف: ${uiState.cartTotalItems} (${uiState.cartTotalUnits} وحدة)", style = MaterialTheme.typography.bodySmall)
+                    if (uiState.cartDiscount > 0.0) {
+                        Text("• الخصم: ${formatMoney(uiState.cartDiscount, uiState.currencySymbol)}", style = MaterialTheme.typography.bodySmall.tabularMono())
+                    }
+                    Text(
+                        text = "• الصافي المطلوب: ${formatMoney(uiState.cartNetTotal, uiState.currencySymbol)}",
+                        style = MaterialTheme.typography.titleSmall.tabularMono(FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text("• طريقة الدفع: ${uiState.paymentMethod.labelAr}", style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !uiState.isCheckingOut,
+                    onClick = {
+                        showCheckoutConfirm = false
+                        onFinishAndCreateInvoice()
+                    },
+                    modifier = Modifier.testTag("scanner_confirm_checkout_dialog_button"),
+                ) {
+                    Text("تأكيد وخصم المخزون")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCheckoutConfirm = false }) {
                     Text(stringResource(R.string.cancel))
                 }
             },
@@ -501,10 +547,11 @@ fun ScannerScreen(
                     currencySymbol = uiState.currencySymbol,
                     totalUnits = uiState.cartTotalUnits,
                     netTotal = uiState.cartNetTotal,
+                    isCheckingOut = uiState.isCheckingOut,
                     onUpdateQuantity = onUpdateCartQuantity,
                     onClearCart = onClearCart,
                     onOpenFullCart = onGoToDispenseCart,
-                    onFinishAndCreateInvoice = onFinishAndCreateInvoice,
+                    onFinishAndCreateInvoice = { showCheckoutConfirm = true },
                 )
             }
         }
@@ -615,9 +662,10 @@ fun ScannerScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 if (canSell) {
+                                    val isExpired = InventoryRules.classifyExpiryStatus(med.expiryDateMillis, System.currentTimeMillis()) == ExpiryStatus.EXPIRED
                                     Button(
                                         onClick = { onQuickDispenseOne(med) },
-                                        enabled = med.quantity > 0,
+                                        enabled = med.quantity > 0 && !isExpired,
                                         modifier = Modifier
                                             .weight(1f)
                                             .testTag("scanner_quick_dispense_one"),
@@ -628,7 +676,7 @@ fun ScannerScreen(
                                             modifier = Modifier.size(18.dp),
                                         )
                                         Spacer(modifier = Modifier.size(6.dp))
-                                        Text("بيع + فاتورة")
+                                        Text(if (isExpired) "منتهي الصلاحية" else "بيع + فاتورة")
                                     }
                                 }
                                 if (canManageInventory) {
@@ -744,6 +792,7 @@ private fun TransparentScannedCartHud(
     currencySymbol: String,
     totalUnits: Int,
     netTotal: Double,
+    isCheckingOut: Boolean,
     onUpdateQuantity: (Medicine, Int) -> Unit,
     onClearCart: () -> Unit,
     onOpenFullCart: () -> Unit,
@@ -916,6 +965,7 @@ private fun TransparentScannedCartHud(
                     }
                     Button(
                         onClick = onFinishAndCreateInvoice,
+                        enabled = !isCheckingOut,
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFF0D7A67),
@@ -925,13 +975,21 @@ private fun TransparentScannedCartHud(
                             .height(48.dp)
                             .testTag("scanner_issue_invoice_button"),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ReceiptLong,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text("إصدار الفاتورة")
+                        if (isCheckingOut) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.ReceiptLong,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text("إصدار الفاتورة")
+                        }
                     }
                 }
             }

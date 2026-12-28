@@ -31,8 +31,11 @@ import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Summarize
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -46,13 +49,17 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,12 +75,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.example.R
 import com.example.data.model.Medicine
 import com.example.domain.Permission
@@ -130,6 +144,8 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
         val currentRoute = backStackEntry?.destination?.route ?: Routes.DASHBOARD
 
         val snackbarHostState = remember { SnackbarHostState() }
+        val uiScope = rememberCoroutineScope()
+        val lifecycleOwner = LocalLifecycleOwner.current
 
         var showFormSheet by remember { mutableStateOf(false) }
         var showStaffSheet by remember { mutableStateOf(false) }
@@ -138,6 +154,7 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
         var detailMedicineId by remember { mutableStateOf<Long?>(null) }
         var reportsInitialTab by remember { mutableIntStateOf(0) }
         var pendingBackupJson by remember { mutableStateOf<String?>(null) }
+        var lastBackgroundedAt by remember { mutableLongStateOf(0L) }
 
         val createBackupLauncher = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.CreateDocument("application/json"),
@@ -146,9 +163,13 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
             pendingBackupJson = null
             if (uri != null && content != null) {
                 runCatching {
-                    context.contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(content.toByteArray(Charsets.UTF_8))
-                    }
+                    val out = context.contentResolver.openOutputStream(uri)
+                        ?: error("تعذر فتح مسار الحفظ المحدد")
+                    out.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+                }.onSuccess {
+                    viewModel.notifyBackupFileSaved(success = true)
+                }.onFailure { err ->
+                    viewModel.notifyBackupFileSaved(success = false, errorDetail = err.localizedMessage)
                 }
             }
         }
@@ -157,11 +178,19 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
             contract = ActivityResultContracts.OpenDocument(),
         ) { uri ->
             if (uri != null) {
-                val text = runCatching {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                }.getOrNull()
-                if (!text.isNullOrBlank()) {
-                    viewModel.restoreBackupFromJson(text)
+                runCatching {
+                    context.contentResolver.openInputStream(uri)
+                        ?.bufferedReader(Charsets.UTF_8)
+                        ?.use { it.readText() }
+                        ?: error("تعذر قراءة الملف المختار")
+                }.onSuccess { text ->
+                    if (text.isBlank()) {
+                        viewModel.notifyBackupFileReadError("الملف فارغ")
+                    } else {
+                        viewModel.previewBackupRestore(text)
+                    }
+                }.onFailure { err ->
+                    viewModel.notifyBackupFileReadError(err.localizedMessage)
                 }
             }
         }
@@ -176,11 +205,50 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
             }
         }
 
+        // Auto-lock active session if the app stays in background for >= 5 minutes.
+        DisposableEffect(lifecycleOwner, uiState.currentUser != null) {
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_STOP -> {
+                        if (uiState.currentUser != null) {
+                            lastBackgroundedAt = System.currentTimeMillis()
+                        }
+                    }
+                    Lifecycle.Event.ON_START -> {
+                        if (uiState.currentUser != null && lastBackgroundedAt > 0L) {
+                            val elapsed = System.currentTimeMillis() - lastBackgroundedAt
+                            if (elapsed >= 5 * 60 * 1000L) {
+                                showStaffSheet = false
+                                detailMedicineId = null
+                                showFormSheet = false
+                                viewModel.logout(lockReason = "تم قفل الجلسة تلقائياً بعد 5 دقائق من الخمول — أعد إدخال كلمة المرور")
+                            }
+                            lastBackgroundedAt = 0L
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+
+        // Trigger lightweight daily local auto-backup once after authenticated start.
+        LaunchedEffect(uiState.currentUser?.id) {
+            if (uiState.currentUser != null) {
+                viewModel.runDailyAutoBackupIfDue(context)
+            }
+        }
+
         LaunchedEffect(viewModel) {
             viewModel.events.collect { event ->
                 when (event) {
                     is PharmacyUiEvent.ShowMessage -> {
-                        snackbarHostState.showSnackbar(event.message)
+                        // Never block subsequent haptic/navigation/share events waiting for snackbar timeout.
+                        uiScope.launch {
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            snackbarHostState.showSnackbar(event.message)
+                        }
                     }
                     is PharmacyUiEvent.InvoiceCompletedHaptic -> {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -244,6 +312,7 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                 AuthScreen(
                     hasAdminAccount = uiState.hasAdminAccount,
                     pharmacySettings = uiState.pharmacySettings,
+                    rememberedUsername = uiState.rememberedUsername,
                     authErrorMessage = uiState.authErrorMessage,
                     authBusy = uiState.authBusy,
                     onClearError = { viewModel.clearAuthError() },
@@ -369,6 +438,57 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                 onDismiss = { viewModel.dismissGeneratedInvoice() },
                 onShare = { viewModel.shareInvoice(invWithItems) },
                 onVoidInvoice = { reason -> viewModel.voidInvoice(invWithItems.invoice.id, reason) },
+            )
+        }
+
+        uiState.pendingRestoreBackup?.let { preview ->
+            val dateLabel = remember(preview.exportedAtMillis) {
+                if (preview.exportedAtMillis > 0L) {
+                    SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.ENGLISH).format(Date(preview.exportedAtMillis))
+                } else {
+                    "غير محدد"
+                }
+            }
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissPendingBackupRestore() },
+                title = { Text("تأكيد استعادة النسخة الاحتياطية") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "سيتم استبدال بيانات الأدوية والفواتير والحركات الحالية بمحتوى هذه النسخة:",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        if (preview.pharmacyName.isNotBlank()) {
+                            Text("• الصيدلية: ${preview.pharmacyName}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text("• تاريخ النسخة: $dateLabel", style = MaterialTheme.typography.bodySmall)
+                        Text("• الأدوية: ${preview.medicinesCount}", style = MaterialTheme.typography.bodySmall)
+                        Text("• الفواتير: ${preview.invoicesCount}", style = MaterialTheme.typography.bodySmall)
+                        Text("• الحركات: ${preview.movementsCount}", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            text = "ملاحظة: تبقى حسابات الموظفين وكلمات المرور محفوظة محلياً ولا تُستبدل.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { viewModel.confirmPendingBackupRestore() },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.semanticColors.danger,
+                            contentColor = androidx.compose.ui.graphics.Color.White,
+                        ),
+                        modifier = Modifier.testTag("confirm_restore_backup_button"),
+                    ) {
+                        Text("استبدال واستعادة")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { viewModel.dismissPendingBackupRestore() }) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                },
             )
         }
 

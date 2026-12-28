@@ -148,11 +148,14 @@ class PharmacyRepository(
         discountAmount: Double = 0.0,
         taxRatePercent: Double = 0.0,
         note: String = "",
-        allowExpiredSale: Boolean = true,
+        allowExpiredSale: Boolean = false,
         actor: UserSummary? = null,
     ): RepoResult<InvoiceWithItems> {
         if (actor != null && !actor.hasPermission(Permission.SELL)) {
             return RepoResult.Error("ليس لديك صلاحية تنفيذ البيع وإصدار الفواتير")
+        }
+        if (discountAmount > 0.0 && actor != null && !actor.hasPermission(Permission.APPLY_DISCOUNT)) {
+            return RepoResult.Error("ليس لديك صلاحية منح خصم على الفاتورة")
         }
         return sales.confirmSaleAndCreateInvoice(
             items = items,
@@ -196,6 +199,16 @@ class PharmacyRepository(
             return RepoResult.Error("ليس لديك صلاحية إنشاء نسخة احتياطية")
         }
         return reports.createBackupJsonString()
+    }
+
+    suspend fun inspectBackupJson(
+        jsonText: String,
+        actor: UserSummary? = null,
+    ): RepoResult<com.example.data.repo.BackupPreview> {
+        if (actor != null && !actor.hasPermission(Permission.EXPORT_BACKUP)) {
+            return RepoResult.Error("ليس لديك صلاحية استعادة النسخ الاحتياطية")
+        }
+        return reports.inspectBackupJson(jsonText)
     }
 
     suspend fun restoreFromBackupJson(

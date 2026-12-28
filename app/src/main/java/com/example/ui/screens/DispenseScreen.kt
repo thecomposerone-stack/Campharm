@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddShoppingCart
@@ -29,9 +30,11 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -52,13 +55,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.model.ExpiryStatus
 import com.example.data.model.Medicine
 import com.example.data.model.PaymentMethod
+import com.example.domain.ArabicSearch
+import com.example.domain.InventoryRules
+import com.example.domain.Permission
 import com.example.ui.components.EmptyInventoryIllustration
+import com.example.ui.components.ExpiryBadge
 import com.example.ui.components.QuantityStepper
 import com.example.ui.components.StockStatusBadge
 import com.example.ui.state.PharmacyUiState
@@ -89,21 +98,78 @@ fun DispenseScreen(
     val semantic = MaterialTheme.semanticColors
     var manualSearch by remember { mutableStateOf("") }
     var showMetaExpanded by remember { mutableStateOf(false) }
+    var showCheckoutConfirm by remember { mutableStateOf(false) }
     val currency = uiState.currencySymbol
+    val canApplyDiscount = uiState.can(Permission.APPLY_DISCOUNT)
+    val now = remember { System.currentTimeMillis() }
 
     val matchingMedicines = remember(manualSearch, uiState.allMedicines) {
-        val q = manualSearch.trim().lowercase()
+        val q = ArabicSearch.normalize(manualSearch)
         if (q.isEmpty()) {
             emptyList()
         } else {
             uiState.allMedicines
                 .filter {
-                    it.name.lowercase().contains(q) ||
-                        it.scientificName.lowercase().contains(q) ||
-                        it.barcode.lowercase().contains(q)
+                    ArabicSearch.matches(it.name, q) ||
+                        ArabicSearch.matches(it.scientificName, q) ||
+                        ArabicSearch.matches(it.barcode, q)
                 }
                 .take(5)
         }
+    }
+
+    fun tryAutoAddExactBarcode(raw: String): Boolean {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return false
+        val exact = uiState.allMedicines.firstOrNull { it.barcode.equals(clean, ignoreCase = true) }
+            ?: matchingMedicines.singleOrNull()
+            ?: return false
+        onAddMedicineToCart(exact)
+        manualSearch = ""
+        return true
+    }
+
+    if (showCheckoutConfirm && uiState.dispenseCart.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { showCheckoutConfirm = false },
+            title = { Text("تأكيد إصدار الفاتورة") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "سيتم خصم الكميات من المخزون وإصدار الفاتورة التالية:",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text("• عدد الأصناف: ${uiState.cartTotalItems} (${uiState.cartTotalUnits} وحدة)", style = MaterialTheme.typography.bodySmall)
+                    Text("• المجموع الفرعي: ${formatMoney(uiState.cartSubtotal, currency)}", style = MaterialTheme.typography.bodySmall.tabularMono())
+                    if (uiState.cartDiscount > 0.0) {
+                        Text("• الخصم: ${formatMoney(uiState.cartDiscount, currency)}", style = MaterialTheme.typography.bodySmall.tabularMono(), color = semantic.warning)
+                    }
+                    Text(
+                        text = "• الصافي المطلوب: ${formatMoney(uiState.cartNetTotal, currency)}",
+                        style = MaterialTheme.typography.titleSmall.tabularMono(FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text("• طريقة الدفع: ${uiState.paymentMethod.labelAr}", style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !uiState.isCheckingOut,
+                    onClick = {
+                        showCheckoutConfirm = false
+                        onConfirmSale()
+                    },
+                    modifier = Modifier.testTag("confirm_checkout_dialog_button"),
+                ) {
+                    Text("تأكيد وخصم المخزون")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCheckoutConfirm = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
     }
 
     Column(
@@ -154,7 +220,17 @@ fun DispenseScreen(
 
             OutlinedTextField(
                 value = manualSearch,
-                onValueChange = { manualSearch = it },
+                onValueChange = { incoming ->
+                    // External USB/Bluetooth HID barcode scanners usually end input with Enter (\n or \r).
+                    if (incoming.contains('\n') || incoming.contains('\r')) {
+                        val cleaned = incoming.replace("\r", "").replace("\n", "")
+                        if (!tryAutoAddExactBarcode(cleaned)) {
+                            manualSearch = cleaned
+                        }
+                    } else {
+                        manualSearch = incoming
+                    }
+                },
                 placeholder = {
                     Text(
                         text = "ابحث بالاسم أو امسح الباركود…",
@@ -187,6 +263,10 @@ fun DispenseScreen(
                         }
                     }
                 },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(
+                    onDone = { tryAutoAddExactBarcode(manualSearch) },
+                ),
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -212,10 +292,12 @@ fun DispenseScreen(
                 ) {
                     Column(modifier = Modifier.padding(vertical = 4.dp)) {
                         matchingMedicines.forEach { med ->
+                            val isExpired = InventoryRules.classifyExpiryStatus(med.expiryDateMillis, now) == ExpiryStatus.EXPIRED
+                            val canAdd = med.quantity > 0 && !isExpired
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable(enabled = med.quantity > 0) {
+                                    .clickable(enabled = canAdd) {
                                         onAddMedicineToCart(med)
                                         manualSearch = ""
                                     }
@@ -236,14 +318,14 @@ fun DispenseScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                if (med.quantity > 0) {
-                                    Icon(
+                                when {
+                                    isExpired -> ExpiryBadge(medicine = med)
+                                    med.quantity <= 0 -> StockStatusBadge(status = med.stockStatus)
+                                    else -> Icon(
                                         imageVector = Icons.Rounded.AddShoppingCart,
                                         contentDescription = "إضافة للفاتورة",
                                         tint = MaterialTheme.colorScheme.primary,
                                     )
-                                } else {
-                                    StockStatusBadge(status = med.stockStatus)
                                 }
                             }
                         }
@@ -414,17 +496,19 @@ fun DispenseScreen(
                                                 .weight(1.3f)
                                                 .testTag("invoice_customer_input"),
                                         )
-                                        OutlinedTextField(
-                                            value = uiState.discountText,
-                                            onValueChange = onDiscountChanged,
-                                            label = { Text("خصم ($currency)") },
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                            singleLine = true,
-                                            shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("invoice_discount_input"),
-                                        )
+                                        if (canApplyDiscount) {
+                                            OutlinedTextField(
+                                                value = uiState.discountText,
+                                                onValueChange = onDiscountChanged,
+                                                label = { Text("خصم ($currency)") },
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                                singleLine = true,
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("invoice_discount_input"),
+                                            )
+                                        }
                                     }
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         items(PaymentMethod.entries) { method ->
@@ -498,24 +582,33 @@ fun DispenseScreen(
                             )
                         }
                         Button(
-                            onClick = onConfirmSale,
+                            onClick = { showCheckoutConfirm = true },
+                            enabled = !uiState.isCheckingOut,
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(52.dp)
                                 .testTag("confirm_dispense_button"),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ReceiptLong,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Spacer(modifier = Modifier.size(8.dp))
-                            Text(
-                                text = "إتمام الصرف وإصدار الإيصال",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                            )
+                            if (uiState.isCheckingOut) {
+                                CircularProgressIndicator(
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.ReceiptLong,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Spacer(modifier = Modifier.size(8.dp))
+                                Text(
+                                    text = "إتمام الصرف وإصدار الإيصال",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
                         }
                     }
                 }

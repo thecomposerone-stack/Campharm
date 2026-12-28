@@ -245,4 +245,79 @@ class PharmacyDatabaseRobolectricTest {
         assertEquals(originalInvoices.first().items.size, restoredInvoice.items.size)
         assertEquals(originalInvoices.first().invoice.netTotal, restoredInvoice.invoice.netTotal, 0.001)
     }
+
+    @Test
+    fun `confirmSale blocks expired medicines by default and aborts on price snapshot mismatch`() = runBlocking {
+        val expiredTime = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(3)
+        val expiredId = (repository.addMedicine(
+            Medicine(name = "منتهي افتراضي", barcode = "EXP-DEF", costPrice = 5.0, salePrice = 10.0, quantity = 6, expiryDateMillis = expiredTime),
+        ) as RepoResult.Success).value
+        assertTrue(
+            repository.confirmSaleAndCreateInvoice(items = listOf(DispenseRequestItem(expiredId, 1))) is RepoResult.Error,
+        )
+
+        val validId = (repository.addMedicine(
+            Medicine(name = "دواء مسعّر", barcode = "PRICE-CHK", costPrice = 10.0, salePrice = 25.0, quantity = 10),
+        ) as RepoResult.Success).value
+        val mismatchRes = repository.confirmSaleAndCreateInvoice(
+            items = listOf(DispenseRequestItem(validId, 2, expectedUnitSalePrice = 20.0)),
+        )
+        assertTrue(mismatchRes is RepoResult.Error)
+        assertEquals(10, database.medicineDao().getMedicineById(validId)?.quantity)
+        assertEquals(0, database.invoiceDao().getInvoiceCount())
+    }
+
+    @Test
+    fun `cashier without APPLY_DISCOUNT cannot apply invoice discount and invoice numbers increment`() = runBlocking {
+        val admin = (repository.auth.bootstrapAdminAccount("مدير", "admin", "AdminPass123", "صيدلية الشفاء", "") as RepoResult.Success).value
+        val cashier = (repository.auth.createStaffAccount(
+            actor = admin,
+            displayName = "كاشير",
+            username = "cashier1",
+            password = "CashierPass123",
+            role = com.example.domain.UserRole.CASHIER,
+            permissions = com.example.domain.PermissionsHelper.defaultPermissionsFor(com.example.domain.UserRole.CASHIER),
+        ) as RepoResult.Success).value
+
+        val medId = (repository.addMedicine(
+            Medicine(name = "دواء اختبار", barcode = "SEQ-1", costPrice = 5.0, salePrice = 20.0, quantity = 20),
+        ) as RepoResult.Success).value
+
+        val denied = repository.confirmSaleAndCreateInvoice(
+            items = listOf(DispenseRequestItem(medId, 2, expectedUnitSalePrice = 20.0)),
+            discountAmount = 5.0,
+            actor = cashier,
+        )
+        assertTrue(denied is RepoResult.Error)
+
+        val inv1 = (repository.confirmSaleAndCreateInvoice(
+            items = listOf(DispenseRequestItem(medId, 1, expectedUnitSalePrice = 20.0)),
+            actor = cashier,
+        ) as RepoResult.Success).value
+        val inv2 = (repository.confirmSaleAndCreateInvoice(
+            items = listOf(DispenseRequestItem(medId, 1, expectedUnitSalePrice = 20.0)),
+            discountAmount = 2.0,
+            actor = admin,
+        ) as RepoResult.Success).value
+
+        assertTrue(inv1.invoice.invoiceNumber.endsWith("-001"))
+        assertTrue(inv2.invoice.invoiceNumber.endsWith("-002"))
+    }
+
+    @Test
+    fun `backup preview inspects counts and pharmacyName without leaking password hashes`() = runBlocking {
+        repository.auth.bootstrapAdminAccount("مدير", "admin", "AdminPass123", "صيدلية النور", "")
+        repository.addMedicine(
+            Medicine(name = "فيتامين ب", barcode = "VB-1", costPrice = 10.0, salePrice = 18.0, quantity = 10),
+        )
+        val backupJson = (repository.createBackupJsonString() as RepoResult.Success).value
+        assertTrue(!backupJson.contains("passwordHash"))
+        assertTrue(!backupJson.contains("AdminPass123"))
+
+        val preview = (repository.inspectBackupJson(backupJson) as RepoResult.Success).value
+        assertEquals(1, preview.medicinesCount)
+        assertEquals(0, preview.invoicesCount)
+        assertEquals("صيدلية النور", preview.pharmacyName)
+        assertTrue(preview.exportedAtMillis > 0L)
+    }
 }

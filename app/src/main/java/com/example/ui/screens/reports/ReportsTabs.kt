@@ -196,6 +196,15 @@ fun AnalyticsReportTab(
                             Text("استعادة نسخة")
                         }
                     }
+                    if (uiState.lastAutoBackupMillis > 0L) {
+                        val lastAutoText = java.text.SimpleDateFormat("yyyy/MM/dd HH:mm", java.util.Locale.ENGLISH)
+                            .format(java.util.Date(uiState.lastAutoBackupMillis))
+                        Text(
+                            text = "آخر نسخة تلقائية محلية: $lastAutoText (يُحتفظ بآخر 7 أيام — دون كلمات المرور)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }

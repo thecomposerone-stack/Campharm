@@ -163,6 +163,10 @@ data class PharmacyUiState(
     val scannerResult: ScannerLookupResult? = null,
     val lastScannedFlash: ScannedFlash? = null,
     val generatedInvoice: InvoiceWithItems? = null,
+    val isCheckingOut: Boolean = false,
+    val pendingRestoreBackup: com.example.data.repo.BackupPreview? = null,
+    val lastAutoBackupMillis: Long = 0L,
+    val rememberedUsername: String = "",
 ) {
     fun can(permission: Permission): Boolean = currentUser?.hasPermission(permission) == true
     private val cartCalc

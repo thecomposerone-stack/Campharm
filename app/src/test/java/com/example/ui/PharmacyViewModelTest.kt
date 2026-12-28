@@ -215,4 +215,80 @@ class PharmacyViewModelTest {
             collector.cancel()
         }
     }
+
+    @Test
+    fun `arabic hamza-insensitive search and expired cart blocking work in ViewModel`() = runBlocking {
+        val collector = launch(Dispatchers.Main) { viewModel.uiState.collect() }
+        try {
+            bootstrapAndWaitForAdmin()
+            val expiredTime = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(5)
+            repository.addMedicine(
+                Medicine(name = "أنسولين", barcode = "INS-1", costPrice = 50.0, salePrice = 80.0, quantity = 10),
+            )
+            val expiredId = (repository.addMedicine(
+                Medicine(name = "كريم منتهي", barcode = "EXP-1", costPrice = 10.0, salePrice = 18.0, quantity = 5, expiryDateMillis = expiredTime),
+            ) as RepoResult.Success).value
+
+            val loaded = withTimeout(5_000) { viewModel.uiState.first { it.allMedicines.size == 2 } }
+            val expiredMed = loaded.allMedicines.first { it.id == expiredId }
+
+            // Search without hamza must find "أنسولين"
+            viewModel.onSearchQueryChanged("انسولين")
+            val found = withTimeout(5_000) {
+                viewModel.uiState.first { it.searchQuery == "انسولين" && it.filteredMedicines.size == 1 }
+            }
+            assertEquals("INS-1", found.filteredMedicines.first().barcode)
+
+            // Expired medicine must be blocked both manually and via continuous scanner
+            viewModel.addToDispenseCart(expiredMed)
+            viewModel.onScannerModeChanged(ScannerMode.DISPENSE)
+            viewModel.onBarcodeScanned("EXP-1")
+            val afterExpired = withTimeout(5_000) {
+                viewModel.uiState.first { it.lastScannedFlash?.isError == true }
+            }
+            assertTrue(afterExpired.dispenseCart.isEmpty())
+        } finally {
+            collector.cancel()
+        }
+    }
+
+    @Test
+    fun `dispense cart and remembered username persist across ViewModel recreation`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("test_pharmacy_prefs", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+
+        val vm1 = PharmacyViewModel(repository, prefs)
+        val c1 = launch(Dispatchers.Main) { vm1.uiState.collect() }
+        try {
+            vm1.bootstrapAdmin("المدير", "admin", "AdminPass123", "صيدلية الأمل", "")
+            withTimeout(5_000) { vm1.uiState.first { it.currentUser?.isAdmin == true } }
+
+            repository.addMedicine(
+                Medicine(name = "باراسيتامول", barcode = "PARA-1", costPrice = 5.0, salePrice = 10.0, quantity = 10),
+            )
+            val loaded = withTimeout(5_000) { vm1.uiState.first { it.allMedicines.size == 1 } }
+            val med = loaded.allMedicines.first()
+            vm1.addToDispenseCart(med)
+            vm1.updateCartItemQuantity(med, 3)
+            vm1.onCustomerNameChanged("أحمد")
+            withTimeout(5_000) { vm1.uiState.first { it.cartTotalUnits == 3 && it.customerName == "أحمد" } }
+        } finally {
+            c1.cancel()
+        }
+
+        // Simulate process restart with a brand new ViewModel sharing the same DB & prefs
+        val vm2 = PharmacyViewModel(repository, prefs)
+        val c2 = launch(Dispatchers.Main) { vm2.uiState.collect() }
+        try {
+            val restored = withTimeout(5_000) {
+                vm2.uiState.first { it.isLoaded && it.allMedicines.size == 1 && it.cartTotalUnits == 3 }
+            }
+            assertEquals("admin", restored.rememberedUsername)
+            assertEquals("أحمد", restored.customerName)
+            assertEquals(30.0, restored.cartNetTotal, 0.001)
+        } finally {
+            c2.cancel()
+        }
+    }
 }

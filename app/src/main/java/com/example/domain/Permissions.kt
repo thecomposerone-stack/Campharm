@@ -9,6 +9,7 @@ enum class UserRole(val labelAr: String) {
 
 enum class Permission(val labelAr: String, val descriptionAr: String) {
     SELL("البيع والصرف", "مسح الباركود، إدارة سلة الصرف، وإصدار الفواتير"),
+    APPLY_DISCOUNT("منح الخصومات", "تطبيق خصم على الفاتورة ضمن الحد المسموح"),
     MANAGE_INVENTORY("إدارة المخزون", "إضافة الأدوية، التوريد، الجرد، وتعديل البيانات"),
     ADJUST_PRICES("تعديل الأسعار والحذف", "تغيير أسعار البيع والتكلفة أو حذف الأصناف"),
     VOID_INVOICES("إلغاء / إرجاع الفواتير", "إلغاء الفواتير وإرجاع الكميات للمستودع"),
@@ -27,6 +28,7 @@ object PermissionsHelper {
         UserRole.ADMIN -> allPermissions
         UserRole.PHARMACIST -> setOf(
             Permission.SELL,
+            Permission.APPLY_DISCOUNT,
             Permission.MANAGE_INVENTORY,
             Permission.VOID_INVOICES,
             Permission.VIEW_REPORTS,

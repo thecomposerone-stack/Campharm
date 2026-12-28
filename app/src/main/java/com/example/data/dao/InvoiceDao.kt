@@ -39,6 +39,9 @@ interface InvoiceDao {
     @Query("SELECT COUNT(*) FROM invoices")
     suspend fun getInvoiceCount(): Int
 
+    @Query("SELECT invoiceNumber FROM invoices WHERE invoiceNumber LIKE :prefix || '%' ORDER BY LENGTH(invoiceNumber) DESC, invoiceNumber DESC LIMIT 1")
+    suspend fun getLatestInvoiceNumberWithPrefix(prefix: String): String?
+
     @Transaction
     @Query("SELECT * FROM invoices ORDER BY createdAtMillis DESC")
     suspend fun getAllInvoicesSnapshot(): List<InvoiceWithItems>

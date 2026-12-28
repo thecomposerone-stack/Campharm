@@ -12,6 +12,7 @@ sealed interface RepoResult<out T> {
 data class DispenseRequestItem(
     val medicineId: Long,
     val quantity: Int,
+    val expectedUnitSalePrice: Double? = null,
 )
 
 class StockMovementRepository(
@@ -19,8 +20,13 @@ class StockMovementRepository(
 ) {
     private val movementDao = database.stockMovementDao()
 
-    val allMovements: Flow<List<StockMovement>> = movementDao.observeAllMovements()
+    /** Bounded recent stream keeps memory usage flat as audit history grows. */
+    val allMovements: Flow<List<StockMovement>> = movementDao.observeRecentMovements(DEFAULT_MOVEMENTS_LIMIT)
 
     fun observeMovementsForMedicine(medicineId: Long): Flow<List<StockMovement>> =
         movementDao.observeMovementsForMedicine(medicineId)
+
+    companion object {
+        const val DEFAULT_MOVEMENTS_LIMIT = 300
+    }
 }

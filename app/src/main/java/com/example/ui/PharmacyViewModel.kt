@@ -15,8 +15,10 @@ import com.example.data.model.PaymentMethod
 import com.example.data.model.PharmacySettings
 import com.example.data.model.StockStatus
 import com.example.data.model.UserSummary
+import com.example.data.repo.BackupPreview
 import com.example.data.repo.DispenseRequestItem
 import com.example.data.repo.RepoResult
+import com.example.domain.ArabicSearch
 import com.example.domain.InventoryRules
 import com.example.domain.Permission
 import com.example.domain.UserRole
@@ -29,6 +31,7 @@ import com.example.ui.state.ScannedFlash
 import com.example.ui.state.ScannerLookupResult
 import com.example.ui.state.ScannerMode
 import com.example.ui.state.computeMetricsAndAnalytics
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,9 +40,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import java.io.File
 
 sealed interface PharmacyUiEvent {
@@ -83,6 +88,10 @@ private data class LocalControlsState(
     val scannerResult: ScannerLookupResult? = null,
     val lastScannedFlash: ScannedFlash? = null,
     val generatedInvoice: InvoiceWithItems? = null,
+    val isCheckingOut: Boolean = false,
+    val pendingRestoreBackup: BackupPreview? = null,
+    val lastAutoBackupMillis: Long = 0L,
+    val rememberedUsername: String = "",
 )
 
 class PharmacyViewModel(
@@ -90,11 +99,7 @@ class PharmacyViewModel(
     private val prefs: SharedPreferences? = null,
 ) : ViewModel() {
 
-    private val controls = MutableStateFlow(
-        LocalControlsState(
-            currencySymbol = prefs?.getString(KEY_CURRENCY, "ر.س") ?: "ر.س",
-        ),
-    )
+    private val controls = MutableStateFlow(loadInitialControls(prefs))
 
     private val _events = MutableSharedFlow<PharmacyUiEvent>(extraBufferCapacity = 12)
     val events: SharedFlow<PharmacyUiEvent> = _events.asSharedFlow()
@@ -132,17 +137,17 @@ class PharmacyViewModel(
             if (fresh != null && fresh.isActive) fresh else null
         }
 
-        val query = ctrl.searchQuery.trim().lowercase()
+        val query = ArabicSearch.normalize(ctrl.searchQuery)
         val filtered = medicines
             .filter { med ->
                 val matchesQuery = query.isEmpty() ||
-                    med.name.lowercase().contains(query) ||
-                    med.scientificName.lowercase().contains(query) ||
-                    med.barcode.lowercase().contains(query) ||
-                    med.batchNumber.lowercase().contains(query) ||
-                    med.shelfLocation.lowercase().contains(query) ||
-                    med.warehouseSection.lowercase().contains(query) ||
-                    med.category.lowercase().contains(query)
+                    ArabicSearch.matches(med.name, query) ||
+                    ArabicSearch.matches(med.scientificName, query) ||
+                    ArabicSearch.matches(med.barcode, query) ||
+                    ArabicSearch.matches(med.batchNumber, query) ||
+                    ArabicSearch.matches(med.shelfLocation, query) ||
+                    ArabicSearch.matches(med.warehouseSection, query) ||
+                    ArabicSearch.matches(med.category, query)
 
                 val matchesFilter = when (ctrl.selectedFilter) {
                     InventoryFilter.ALL -> true
@@ -158,20 +163,20 @@ class PharmacyViewModel(
                 when (ctrl.selectedSort) {
                     InventorySort.UPDATED_DESC -> list.sortedByDescending { it.updatedAtMillis }
                     InventorySort.FEFO_ASC -> InventoryRules.sortByFefo(list)
-                    InventorySort.NAME_ASC -> list.sortedBy { it.name.lowercase() }
+                    InventorySort.NAME_ASC -> list.sortedBy { ArabicSearch.normalize(it.name) }
                     InventorySort.QTY_ASC -> list.sortedBy { it.quantity }
                     InventorySort.PRICE_DESC -> list.sortedByDescending { it.salePrice }
                 }
             }
 
-        val invQuery = ctrl.invoiceSearchQuery.trim().lowercase()
+        val invQuery = ArabicSearch.normalize(ctrl.invoiceSearchQuery)
         val filteredInvoices = invoices.filter { iw ->
             invQuery.isEmpty() ||
-                iw.invoice.invoiceNumber.lowercase().contains(invQuery) ||
-                iw.invoice.customerName.lowercase().contains(invQuery) ||
-                iw.invoice.paymentMethod.lowercase().contains(invQuery) ||
-                iw.invoice.createdByName.lowercase().contains(invQuery) ||
-                iw.items.any { it.medicineName.lowercase().contains(invQuery) }
+                ArabicSearch.matches(iw.invoice.invoiceNumber, invQuery) ||
+                ArabicSearch.matches(iw.invoice.customerName, invQuery) ||
+                ArabicSearch.matches(iw.invoice.paymentMethod, invQuery) ||
+                ArabicSearch.matches(iw.invoice.createdByName, invQuery) ||
+                iw.items.any { ArabicSearch.matches(it.medicineName, invQuery) }
         }
 
         val alerts = InventoryRules.buildPriorityAlerts(medicines, now)
@@ -233,12 +238,18 @@ class PharmacyViewModel(
             scannerResult = syncedScannerResult,
             lastScannedFlash = ctrl.lastScannedFlash,
             generatedInvoice = ctrl.generatedInvoice,
+            isCheckingOut = ctrl.isCheckingOut,
+            pendingRestoreBackup = ctrl.pendingRestoreBackup,
+            lastAutoBackupMillis = ctrl.lastAutoBackupMillis,
+            rememberedUsername = ctrl.rememberedUsername,
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = PharmacyUiState(),
-    )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = PharmacyUiState(),
+        )
 
     fun observeMovementsForMedicine(medicineId: Long) =
         repository.observeMovementsForMedicine(medicineId)
@@ -268,9 +279,11 @@ class PharmacyViewModel(
                 )
             ) {
                 is RepoResult.Success -> {
+                    prefs?.edit()?.putString(KEY_LAST_USERNAME, res.value.username)?.apply()
                     controls.update {
                         it.copy(
                             currentUser = res.value,
+                            rememberedUsername = res.value.username,
                             authBusy = false,
                             authErrorMessage = null,
                         )
@@ -289,9 +302,11 @@ class PharmacyViewModel(
             controls.update { it.copy(authBusy = true, authErrorMessage = null) }
             when (val res = repository.auth.login(username, password)) {
                 is RepoResult.Success -> {
+                    prefs?.edit()?.putString(KEY_LAST_USERNAME, res.value.username)?.apply()
                     controls.update {
                         it.copy(
                             currentUser = res.value,
+                            rememberedUsername = res.value.username,
                             authBusy = false,
                             authErrorMessage = null,
                             scannerMode = if (res.value.hasPermission(Permission.SELL)) ScannerMode.DISPENSE else ScannerMode.CHECK,
@@ -306,13 +321,31 @@ class PharmacyViewModel(
         }
     }
 
-    fun logout() {
+    fun logout(lockReason: String? = null) {
+        // Keep persisted cart only when auto-locking for inactivity; clear on explicit sign-out.
+        val isAutoLock = lockReason != null
+        if (!isAutoLock) {
+            clearPersistedCart()
+        }
         controls.update {
-            LocalControlsState(
-                currencySymbol = it.currencySymbol,
-                currentUser = null,
-                authErrorMessage = null,
-            )
+            if (isAutoLock) {
+                it.copy(
+                    currentUser = null,
+                    authErrorMessage = lockReason,
+                    scannerResult = null,
+                    lastScannedFlash = null,
+                    generatedInvoice = null,
+                    pendingRestoreBackup = null,
+                )
+            } else {
+                LocalControlsState(
+                    currencySymbol = it.currencySymbol,
+                    rememberedUsername = it.rememberedUsername,
+                    lastAutoBackupMillis = it.lastAutoBackupMillis,
+                    currentUser = null,
+                    authErrorMessage = null,
+                )
+            }
         }
     }
 
@@ -480,20 +513,27 @@ class PharmacyViewModel(
 
     fun onCustomerNameChanged(value: String) {
         controls.update { it.copy(customerName = value) }
+        persistCurrentCart()
     }
 
     fun onPaymentMethodSelected(method: PaymentMethod) {
         controls.update { it.copy(paymentMethod = method) }
+        persistCurrentCart()
     }
 
     fun onDiscountChanged(value: String) {
-        if (value.isEmpty() || value.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
-            controls.update { it.copy(discountText = value) }
+        if (value.isNotEmpty() && !value.matches(Regex("^\\d*\\.?\\d{0,2}$"))) return
+        val amount = value.toDoubleOrNull() ?: 0.0
+        if (amount > 0.0 && !ensurePermission(Permission.APPLY_DISCOUNT, "ليس لديك صلاحية منح خصم على الفاتورة")) {
+            return
         }
+        controls.update { it.copy(discountText = value) }
+        persistCurrentCart()
     }
 
     fun onDispenseNoteChanged(note: String) {
         controls.update { it.copy(dispenseNote = note) }
+        persistCurrentCart()
     }
 
     fun openInvoiceViewer(invoiceWithItems: InvoiceWithItems) {
@@ -540,6 +580,14 @@ class PharmacyViewModel(
                         if (!ensurePermission(Permission.SELL, "ليس لديك صلاحية الصرف أو البيع")) {
                             return@launch
                         }
+                        if (InventoryRules.classifyExpiryStatus(found.expiryDateMillis, System.currentTimeMillis()) == ExpiryStatus.EXPIRED) {
+                            showFlash(
+                                title = "دواء منتهي الصلاحية",
+                                subtitle = "${found.name} — محظور صرفه",
+                                isError = true,
+                            )
+                            return@launch
+                        }
                         if (found.quantity <= 0) {
                             showFlash(
                                 title = "نفد من المخزون",
@@ -564,6 +612,7 @@ class PharmacyViewModel(
                                 scannerResult = null, // Keep camera completely live & unblocked!
                             )
                         }
+                        persistCurrentCart()
                         _events.emit(PharmacyUiEvent.ScanSuccessHaptic)
                         showFlash(
                             title = "تمت الإضافة • ${found.name}",
@@ -602,6 +651,10 @@ class PharmacyViewModel(
 
     fun addToDispenseCart(medicine: Medicine, showFeedback: Boolean = false) {
         if (!ensurePermission(Permission.SELL, "ليس لديك صلاحية إضافة أصناف للبيع")) return
+        if (InventoryRules.classifyExpiryStatus(medicine.expiryDateMillis, System.currentTimeMillis()) == ExpiryStatus.EXPIRED) {
+            emitMessage("لا يمكن صرف ${medicine.name} لأنه منتهي الصلاحية", isError = true)
+            return
+        }
         if (medicine.quantity <= 0) {
             emitMessage("الدواء ${medicine.name} نفد من المخزون", isError = true)
             return
@@ -615,6 +668,7 @@ class PharmacyViewModel(
         controls.update {
             it.copy(dispenseQuantities = currentMap + (medicine.id to (existingQty + 1)))
         }
+        persistCurrentCart()
         if (showFeedback) {
             emitMessage("أضيف ${medicine.name} للفاتورة (${existingQty + 1})")
         }
@@ -633,9 +687,11 @@ class PharmacyViewModel(
             }
             state.copy(dispenseQuantities = updated)
         }
+        persistCurrentCart()
     }
 
     fun clearDispenseCart() {
+        clearPersistedCart()
         controls.update {
             it.copy(
                 dispenseQuantities = emptyMap(),
@@ -648,6 +704,7 @@ class PharmacyViewModel(
     }
 
     fun confirmSaleAndCreateInvoice() {
+        if (controls.value.isCheckingOut) return
         val actor = requirePermission(Permission.SELL, "ليس لديك صلاحية تنفيذ البيع وإصدار الفواتير") ?: return
         val snapshot = uiState.value.dispenseCart
         if (snapshot.isEmpty()) {
@@ -656,34 +713,57 @@ class PharmacyViewModel(
         }
         val ctrl = controls.value
         val discount = ctrl.discountText.toDoubleOrNull() ?: 0.0
+        if (discount > 0.0 && !actor.hasPermission(Permission.APPLY_DISCOUNT)) {
+            emitMessage("ليس لديك صلاحية منح خصم على الفاتورة", isError = true)
+            return
+        }
+        controls.update { it.copy(isCheckingOut = true) }
         viewModelScope.launch {
-            val request = snapshot.map { DispenseRequestItem(it.medicine.id, it.quantity) }
-            when (
-                val res = repository.confirmSaleAndCreateInvoice(
-                    items = request,
-                    customerName = ctrl.customerName,
-                    paymentMethod = ctrl.paymentMethod,
-                    discountAmount = discount,
-                    note = ctrl.dispenseNote,
-                    actor = actor,
-                )
-            ) {
-                is RepoResult.Success -> {
-                    controls.update {
-                        it.copy(
-                            dispenseQuantities = emptyMap(),
-                            customerName = "",
-                            discountText = "",
-                            dispenseNote = "",
-                            scannerResult = null,
-                            lastScannedFlash = null,
-                            generatedInvoice = res.value,
-                        )
-                    }
-                    _events.emit(PharmacyUiEvent.InvoiceCompletedHaptic)
-                    emitMessage("تم إصدار الفاتورة ${res.value.invoice.invoiceNumber} وخصم المخزون")
+            try {
+                val request = snapshot.map {
+                    DispenseRequestItem(
+                        medicineId = it.medicine.id,
+                        quantity = it.quantity,
+                        expectedUnitSalePrice = it.medicine.salePrice,
+                    )
                 }
-                is RepoResult.Error -> emitMessage(res.message, isError = true)
+                when (
+                    val res = repository.confirmSaleAndCreateInvoice(
+                        items = request,
+                        customerName = ctrl.customerName,
+                        paymentMethod = ctrl.paymentMethod,
+                        discountAmount = discount,
+                        note = ctrl.dispenseNote,
+                        allowExpiredSale = false,
+                        actor = actor,
+                    )
+                ) {
+                    is RepoResult.Success -> {
+                        clearPersistedCart()
+                        controls.update {
+                            it.copy(
+                                dispenseQuantities = emptyMap(),
+                                customerName = "",
+                                discountText = "",
+                                dispenseNote = "",
+                                scannerResult = null,
+                                lastScannedFlash = null,
+                                generatedInvoice = res.value,
+                                isCheckingOut = false,
+                            )
+                        }
+                        _events.emit(PharmacyUiEvent.InvoiceCompletedHaptic)
+                        emitMessage("تم إصدار الفاتورة ${res.value.invoice.invoiceNumber} وخصم المخزون")
+                    }
+                    is RepoResult.Error -> {
+                        controls.update { it.copy(isCheckingOut = false) }
+                        emitMessage(res.message, isError = true)
+                    }
+                }
+            } finally {
+                if (controls.value.isCheckingOut) {
+                    controls.update { it.copy(isCheckingOut = false) }
+                }
             }
         }
     }
@@ -832,12 +912,72 @@ class PharmacyViewModel(
         }
     }
 
+    fun runDailyAutoBackupIfDue(context: Context) {
+        viewModelScope.launch {
+            val latest = repository.reports.getLatestAutoBackupMillis(context)
+            controls.update { it.copy(lastAutoBackupMillis = latest) }
+            when (val res = repository.reports.saveAutoBackupIfDue(context)) {
+                is RepoResult.Success -> {
+                    val refreshed = repository.reports.getLatestAutoBackupMillis(context)
+                    controls.update { it.copy(lastAutoBackupMillis = refreshed) }
+                }
+                is RepoResult.Error -> {
+                    // Auto-backup failures are surfaced gently without blocking work.
+                    emitMessage(res.message, isError = true)
+                }
+            }
+        }
+    }
+
+    fun notifyBackupFileSaved(success: Boolean, errorDetail: String? = null) {
+        if (success) {
+            emitMessage("تم حفظ ملف النسخة الاحتياطية بنجاح")
+        } else {
+            emitMessage("فشل حفظ النسخة الاحتياطية${if (!errorDetail.isNullOrBlank()) ": $errorDetail" else ""}", isError = true)
+        }
+    }
+
+    fun notifyBackupFileReadError(errorDetail: String? = null) {
+        emitMessage("تعذر فتح ملف النسخة الاحتياطية${if (!errorDetail.isNullOrBlank()) ": $errorDetail" else ""}", isError = true)
+    }
+
+    fun previewBackupRestore(jsonText: String) {
+        val actor = requirePermission(Permission.EXPORT_BACKUP, "ليس لديك صلاحية استعادة النسخ الاحتياطية") ?: return
+        viewModelScope.launch {
+            when (val res = repository.inspectBackupJson(jsonText, actor = actor)) {
+                is RepoResult.Success -> {
+                    controls.update { it.copy(pendingRestoreBackup = res.value) }
+                }
+                is RepoResult.Error -> emitMessage(res.message, isError = true)
+            }
+        }
+    }
+
+    fun dismissPendingBackupRestore() {
+        controls.update { it.copy(pendingRestoreBackup = null) }
+    }
+
+    fun confirmPendingBackupRestore() {
+        val preview = controls.value.pendingRestoreBackup ?: return
+        controls.update { it.copy(pendingRestoreBackup = null) }
+        restoreBackupFromJson(preview.jsonText)
+    }
+
     fun restoreBackupFromJson(jsonText: String) {
         val actor = requirePermission(Permission.EXPORT_BACKUP, "ليس لديك صلاحية استعادة النسخ الاحتياطية") ?: return
         viewModelScope.launch {
             when (val res = repository.restoreFromBackupJson(jsonText, actor = actor)) {
                 is RepoResult.Success -> {
                     val s = res.value
+                    clearPersistedCart()
+                    controls.update {
+                        it.copy(
+                            dispenseQuantities = emptyMap(),
+                            customerName = "",
+                            discountText = "",
+                            dispenseNote = "",
+                        )
+                    }
                     emitMessage("تمت الاستعادة بنجاح: ${s.medicinesCount} دواء • ${s.invoicesCount} فاتورة")
                 }
                 is RepoResult.Error -> emitMessage(res.message, isError = true)
@@ -907,8 +1047,65 @@ class PharmacyViewModel(
         }
     }
 
+    private fun persistCurrentCart() {
+        val p = prefs ?: return
+        val ctrl = controls.value
+        val obj = JSONObject().apply {
+            put("items", JSONObject().apply {
+                ctrl.dispenseQuantities.forEach { (id, qty) ->
+                    if (qty > 0) put(id.toString(), qty)
+                }
+            })
+            put("customerName", ctrl.customerName)
+            put("paymentMethod", ctrl.paymentMethod.name)
+            put("discountText", ctrl.discountText)
+            put("dispenseNote", ctrl.dispenseNote)
+        }
+        p.edit().putString(KEY_SAVED_CART, obj.toString()).apply()
+    }
+
+    private fun clearPersistedCart() {
+        prefs?.edit()?.remove(KEY_SAVED_CART)?.apply()
+    }
+
     companion object {
         private const val KEY_CURRENCY = "currency_symbol"
+        private const val KEY_LAST_USERNAME = "last_username"
+        private const val KEY_SAVED_CART = "saved_dispense_cart"
+
+        private fun loadInitialControls(prefs: SharedPreferences?): LocalControlsState {
+            val currency = prefs?.getString(KEY_CURRENCY, "ر.س") ?: "ر.س"
+            val lastUser = prefs?.getString(KEY_LAST_USERNAME, "").orEmpty()
+            val savedCartJson = prefs?.getString(KEY_SAVED_CART, null)
+            if (savedCartJson.isNullOrBlank()) {
+                return LocalControlsState(currencySymbol = currency, rememberedUsername = lastUser)
+            }
+            return runCatching {
+                val obj = JSONObject(savedCartJson)
+                val itemsObj = obj.optJSONObject("items")
+                val qtyMap = mutableMapOf<Long, Int>()
+                if (itemsObj != null) {
+                    val keys = itemsObj.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        val id = key.toLongOrNull() ?: continue
+                        val qty = itemsObj.optInt(key, 0)
+                        if (qty > 0) qtyMap[id] = qty
+                    }
+                }
+                val pmName = obj.optString("paymentMethod", PaymentMethod.CASH.name)
+                val pm = PaymentMethod.entries.firstOrNull { it.name == pmName } ?: PaymentMethod.CASH
+                LocalControlsState(
+                    currencySymbol = currency,
+                    rememberedUsername = lastUser,
+                    dispenseQuantities = qtyMap,
+                    customerName = obj.optString("customerName", ""),
+                    paymentMethod = pm,
+                    discountText = obj.optString("discountText", ""),
+                    dispenseNote = obj.optString("dispenseNote", ""),
+                )
+            }.getOrDefault(LocalControlsState(currencySymbol = currency, rememberedUsername = lastUser))
+        }
     }
 
     class Factory(

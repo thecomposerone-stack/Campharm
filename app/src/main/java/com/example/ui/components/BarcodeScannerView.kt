@@ -67,8 +67,8 @@ fun BarcodeScannerView(
     val haptic = LocalHapticFeedback.current
 
     var camera by remember { mutableStateOf<Camera?>(null) }
-    var lastDetectedCode by remember { mutableStateOf<String?>(null) }
-    var lastDetectedTime by remember { mutableLongStateOf(0L) }
+    var heldBarcode by remember { mutableStateOf<String?>(null) }
+    var lastBarcodeSeenTime by remember { mutableLongStateOf(0L) }
     val pausedState = rememberUpdatedState(isScanningPaused)
     val onDetectedState = rememberUpdatedState(onBarcodeDetected)
 
@@ -128,13 +128,19 @@ fun BarcodeScannerView(
                         )
                         barcodeScanner.process(inputImage)
                             .addOnSuccessListener { barcodes ->
+                                val now = System.currentTimeMillis()
                                 val value = barcodes.firstNotNullOfOrNull { it.rawValue?.trim() }
-                                if (!value.isNullOrEmpty() && !pausedState.value) {
-                                    val now = System.currentTimeMillis()
-                                    val isDuplicate = value == lastDetectedCode && (now - lastDetectedTime) < 1800L
-                                    if (!isDuplicate) {
-                                        lastDetectedCode = value
-                                        lastDetectedTime = now
+                                if (value.isNullOrEmpty()) {
+                                    // Allow re-scanning the same barcode only after it leaves the viewfinder briefly.
+                                    if (heldBarcode != null && (now - lastBarcodeSeenTime) >= 1200L) {
+                                        heldBarcode = null
+                                    }
+                                } else if (!pausedState.value) {
+                                    if (value == heldBarcode) {
+                                        lastBarcodeSeenTime = now
+                                    } else {
+                                        heldBarcode = value
+                                        lastBarcodeSeenTime = now
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         onDetectedState.value(value)
                                     }

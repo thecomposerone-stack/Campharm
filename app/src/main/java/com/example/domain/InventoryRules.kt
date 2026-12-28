@@ -44,7 +44,7 @@ object InventoryRules {
         requestedQuantity: Int,
         expiryDateMillis: Long? = null,
         nowMillis: Long = System.currentTimeMillis(),
-        allowExpiredSale: Boolean = true,
+        allowExpiredSale: Boolean = false,
     ): DeductionResult {
         if (requestedQuantity <= 0) {
             return DeductionResult.Rejected("الكمية المطلوبة من $medicineName يجب أن تكون أكبر من صفر")

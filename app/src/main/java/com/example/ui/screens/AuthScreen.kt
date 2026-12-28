@@ -97,6 +97,7 @@ fun AuthScreen(
     ) -> Unit,
     onLogin: (username: String, password: String) -> Unit,
     modifier: Modifier = Modifier,
+    rememberedUsername: String = "",
 ) {
     val context = LocalContext.current
     val semantic = MaterialTheme.semanticColors
@@ -104,7 +105,9 @@ fun AuthScreen(
     var pharmacyName by rememberSaveable { mutableStateOf(pharmacySettings.pharmacyName.ifBlank { "صيدليتي" }) }
     var selectedLogoPath by rememberSaveable { mutableStateOf(pharmacySettings.logoPath) }
     var displayName by rememberSaveable { mutableStateOf("") }
-    var username by rememberSaveable { mutableStateOf("") }
+    var username by rememberSaveable(hasAdminAccount, rememberedUsername) {
+        mutableStateOf(if (hasAdminAccount) rememberedUsername else "")
+    }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
