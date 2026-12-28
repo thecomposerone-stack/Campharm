@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -11,18 +12,24 @@ import com.example.data.model.InvoiceWithItems
 import com.example.data.model.Medicine
 import com.example.data.model.MovementType
 import com.example.data.model.PaymentMethod
+import com.example.data.model.PharmacySettings
 import com.example.data.model.StockStatus
+import com.example.data.model.UserSummary
 import com.example.data.repo.DispenseRequestItem
 import com.example.data.repo.RepoResult
 import com.example.domain.InventoryRules
+import com.example.domain.Permission
+import com.example.domain.UserRole
 import com.example.ui.state.DispenseCartItem
 import com.example.ui.state.InventoryFilter
 import com.example.ui.state.InventorySort
 import com.example.ui.state.MovementFilter
 import com.example.ui.state.PharmacyUiState
+import com.example.ui.state.ScannedFlash
 import com.example.ui.state.ScannerLookupResult
 import com.example.ui.state.ScannerMode
 import com.example.ui.state.computeMetricsAndAnalytics
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -42,10 +49,26 @@ sealed interface PharmacyUiEvent {
     data class ShareInvoiceText(val text: String, val invoiceNumber: String) : PharmacyUiEvent
     data class SaveBackupJson(val suggestedName: String, val jsonContent: String) : PharmacyUiEvent
     data object InvoiceCompletedHaptic : PharmacyUiEvent
+    data object ScanSuccessHaptic : PharmacyUiEvent
 }
+
+private data class DomainBundle(
+    val medicines: List<Medicine>,
+    val movements: List<com.example.data.model.StockMovement>,
+    val invoices: List<InvoiceWithItems>,
+)
+
+private data class AuthBundle(
+    val hasAdmin: Boolean,
+    val users: List<UserSummary>,
+    val settings: PharmacySettings,
+)
 
 private data class LocalControlsState(
     val currencySymbol: String = "ر.س",
+    val currentUser: UserSummary? = null,
+    val authErrorMessage: String? = null,
+    val authBusy: Boolean = false,
     val searchQuery: String = "",
     val invoiceSearchQuery: String = "",
     val selectedFilter: InventoryFilter = InventoryFilter.ALL,
@@ -56,8 +79,9 @@ private data class LocalControlsState(
     val paymentMethod: PaymentMethod = PaymentMethod.CASH,
     val discountText: String = "",
     val dispenseNote: String = "",
-    val scannerMode: ScannerMode = ScannerMode.CHECK,
+    val scannerMode: ScannerMode = ScannerMode.DISPENSE,
     val scannerResult: ScannerLookupResult? = null,
+    val lastScannedFlash: ScannedFlash? = null,
     val generatedInvoice: InvoiceWithItems? = null,
 )
 
@@ -72,17 +96,41 @@ class PharmacyViewModel(
         ),
     )
 
-    private val _events = MutableSharedFlow<PharmacyUiEvent>(extraBufferCapacity = 8)
+    private val _events = MutableSharedFlow<PharmacyUiEvent>(extraBufferCapacity = 12)
     val events: SharedFlow<PharmacyUiEvent> = _events.asSharedFlow()
 
-    val uiState: StateFlow<PharmacyUiState> = combine(
+    private val domainFlow = combine(
         repository.allMedicines,
         repository.allMovements,
         repository.allInvoices,
+    ) { medicines, movements, invoices ->
+        DomainBundle(medicines, movements, invoices)
+    }
+
+    private val authFlow = combine(
+        repository.hasAdminAccount,
+        repository.allUsers,
+        repository.pharmacySettings,
+    ) { hasAdmin, users, settings ->
+        AuthBundle(hasAdmin, users, settings)
+    }
+
+    val uiState: StateFlow<PharmacyUiState> = combine(
+        domainFlow,
+        authFlow,
         controls,
-    ) { medicines, movements, invoices, ctrl ->
+    ) { domain, auth, ctrl ->
+        val medicines = domain.medicines
+        val movements = domain.movements
+        val invoices = domain.invoices
         val now = System.currentTimeMillis()
         val (metrics, analytics) = computeMetricsAndAnalytics(medicines, invoices, now)
+
+        // Keep active session synced with DB (e.g., if admin deactivated or updated permissions)
+        val syncedUser = ctrl.currentUser?.let { active ->
+            val fresh = auth.users.firstOrNull { it.id == active.id }
+            if (fresh != null && fresh.isActive) fresh else null
+        }
 
         val query = ctrl.searchQuery.trim().lowercase()
         val filtered = medicines
@@ -122,6 +170,7 @@ class PharmacyViewModel(
                 iw.invoice.invoiceNumber.lowercase().contains(invQuery) ||
                 iw.invoice.customerName.lowercase().contains(invQuery) ||
                 iw.invoice.paymentMethod.lowercase().contains(invQuery) ||
+                iw.invoice.createdByName.lowercase().contains(invQuery) ||
                 iw.items.any { it.medicineName.lowercase().contains(invQuery) }
         }
 
@@ -153,6 +202,13 @@ class PharmacyViewModel(
 
         PharmacyUiState(
             isLoaded = true,
+            isAuthChecked = true,
+            hasAdminAccount = auth.hasAdmin,
+            currentUser = syncedUser,
+            allUsers = auth.users,
+            pharmacySettings = auth.settings,
+            authErrorMessage = ctrl.authErrorMessage,
+            authBusy = ctrl.authBusy,
             allMedicines = medicines,
             filteredMedicines = filtered,
             allMovements = movements,
@@ -175,6 +231,7 @@ class PharmacyViewModel(
             dispenseNote = ctrl.dispenseNote,
             scannerMode = ctrl.scannerMode,
             scannerResult = syncedScannerResult,
+            lastScannedFlash = ctrl.lastScannedFlash,
             generatedInvoice = ctrl.generatedInvoice,
         )
     }.stateIn(
@@ -185,6 +242,208 @@ class PharmacyViewModel(
 
     fun observeMovementsForMedicine(medicineId: Long) =
         repository.observeMovementsForMedicine(medicineId)
+
+    // --- Authentication, Admin Setup & Staff RBAC ---
+
+    fun clearAuthError() {
+        controls.update { it.copy(authErrorMessage = null) }
+    }
+
+    fun bootstrapAdmin(
+        displayName: String,
+        username: String,
+        password: String,
+        pharmacyName: String,
+        logoPath: String,
+    ) {
+        viewModelScope.launch {
+            controls.update { it.copy(authBusy = true, authErrorMessage = null) }
+            when (
+                val res = repository.auth.bootstrapAdminAccount(
+                    displayName = displayName,
+                    username = username,
+                    password = password,
+                    pharmacyName = pharmacyName,
+                    logoPath = logoPath,
+                )
+            ) {
+                is RepoResult.Success -> {
+                    controls.update {
+                        it.copy(
+                            currentUser = res.value,
+                            authBusy = false,
+                            authErrorMessage = null,
+                        )
+                    }
+                    emitMessage("مرحباً ${res.value.displayName} • تم إعداد حساب المدير بنجاح")
+                }
+                is RepoResult.Error -> {
+                    controls.update { it.copy(authBusy = false, authErrorMessage = res.message) }
+                }
+            }
+        }
+    }
+
+    fun login(username: String, password: String) {
+        viewModelScope.launch {
+            controls.update { it.copy(authBusy = true, authErrorMessage = null) }
+            when (val res = repository.auth.login(username, password)) {
+                is RepoResult.Success -> {
+                    controls.update {
+                        it.copy(
+                            currentUser = res.value,
+                            authBusy = false,
+                            authErrorMessage = null,
+                            scannerMode = if (res.value.hasPermission(Permission.SELL)) ScannerMode.DISPENSE else ScannerMode.CHECK,
+                        )
+                    }
+                    emitMessage("تم تسجيل الدخول: ${res.value.displayName} (${res.value.role.labelAr})")
+                }
+                is RepoResult.Error -> {
+                    controls.update { it.copy(authBusy = false, authErrorMessage = res.message) }
+                }
+            }
+        }
+    }
+
+    fun logout() {
+        controls.update {
+            LocalControlsState(
+                currencySymbol = it.currencySymbol,
+                currentUser = null,
+                authErrorMessage = null,
+            )
+        }
+    }
+
+    fun createStaffAccount(
+        displayName: String,
+        username: String,
+        password: String,
+        role: UserRole,
+        permissions: Set<Permission>,
+        onSuccess: () -> Unit = {},
+    ) {
+        val actor = currentActiveActor() ?: return
+        viewModelScope.launch {
+            when (
+                val res = repository.auth.createStaffAccount(
+                    actor = actor,
+                    displayName = displayName,
+                    username = username,
+                    password = password,
+                    role = role,
+                    permissions = permissions,
+                )
+            ) {
+                is RepoResult.Success -> {
+                    emitMessage("تمت إضافة الحساب: ${res.value.displayName} (${res.value.role.labelAr})")
+                    onSuccess()
+                }
+                is RepoResult.Error -> emitMessage(res.message, isError = true)
+            }
+        }
+    }
+
+    fun updateStaffPermissions(
+        userId: Long,
+        displayName: String,
+        role: UserRole,
+        permissions: Set<Permission>,
+        onSuccess: () -> Unit = {},
+    ) {
+        val actor = currentActiveActor() ?: return
+        viewModelScope.launch {
+            when (
+                val res = repository.auth.updateStaffPermissions(
+                    actor = actor,
+                    userId = userId,
+                    displayName = displayName,
+                    role = role,
+                    permissions = permissions,
+                )
+            ) {
+                is RepoResult.Success -> {
+                    emitMessage("تم تحديث صلاحيات الحساب بنجاح")
+                    onSuccess()
+                }
+                is RepoResult.Error -> emitMessage(res.message, isError = true)
+            }
+        }
+    }
+
+    fun toggleStaffActive(userId: Long, isActive: Boolean) {
+        val actor = currentActiveActor() ?: return
+        viewModelScope.launch {
+            when (val res = repository.auth.toggleStaffActive(actor, userId, isActive)) {
+                is RepoResult.Success -> emitMessage(if (isActive) "تم تفعيل الحساب" else "تم إيقاف الحساب")
+                is RepoResult.Error -> emitMessage(res.message, isError = true)
+            }
+        }
+    }
+
+    fun unlockAccount(userId: Long) {
+        val actor = currentActiveActor() ?: return
+        viewModelScope.launch {
+            when (val res = repository.auth.unlockAccount(actor, userId)) {
+                is RepoResult.Success -> emitMessage("تم فك قفل الحساب بنجاح")
+                is RepoResult.Error -> emitMessage(res.message, isError = true)
+            }
+        }
+    }
+
+    fun resetStaffPassword(userId: Long, newPassword: String, onSuccess: () -> Unit = {}) {
+        val actor = currentActiveActor() ?: return
+        viewModelScope.launch {
+            when (val res = repository.auth.resetStaffPassword(actor, userId, newPassword)) {
+                is RepoResult.Success -> {
+                    emitMessage("تم تحديث كلمة المرور بنجاح")
+                    onSuccess()
+                }
+                is RepoResult.Error -> emitMessage(res.message, isError = true)
+            }
+        }
+    }
+
+    fun deleteStaffAccount(userId: Long, onSuccess: () -> Unit = {}) {
+        val actor = currentActiveActor() ?: return
+        viewModelScope.launch {
+            when (val res = repository.auth.deleteStaffAccount(actor, userId)) {
+                is RepoResult.Success -> {
+                    emitMessage("تم حذف الحساب")
+                    onSuccess()
+                }
+                is RepoResult.Error -> emitMessage(res.message, isError = true)
+            }
+        }
+    }
+
+    fun updatePharmacyBranding(pharmacyName: String, logoPath: String?, onSuccess: () -> Unit = {}) {
+        val actor = currentActiveActor() ?: return
+        viewModelScope.launch {
+            when (val res = repository.auth.updatePharmacyBranding(actor, pharmacyName, logoPath)) {
+                is RepoResult.Success -> {
+                    emitMessage("تم تحديث بيانات وشعار الصيدلية")
+                    onSuccess()
+                }
+                is RepoResult.Error -> emitMessage(res.message, isError = true)
+            }
+        }
+    }
+
+    fun importLogoFromUri(context: Context, uri: Uri, onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            when (val res = repository.auth.saveLogoFromUri(context, uri)) {
+                is RepoResult.Success -> {
+                    emitMessage("تم حفظ شعار الصيدلية بنجاح")
+                    onResult(res.value)
+                }
+                is RepoResult.Error -> emitMessage(res.message, isError = true)
+            }
+        }
+    }
+
+    // --- Navigation & Filters ---
 
     fun onCurrencyChanged(symbol: String) {
         prefs?.edit()?.putString(KEY_CURRENCY, symbol)?.apply()
@@ -212,7 +471,7 @@ class PharmacyViewModel(
     }
 
     fun onScannerModeChanged(mode: ScannerMode) {
-        controls.update { it.copy(scannerMode = mode, scannerResult = null) }
+        controls.update { it.copy(scannerMode = mode, scannerResult = null, lastScannedFlash = null) }
     }
 
     fun dismissScannerResult() {
@@ -245,6 +504,8 @@ class PharmacyViewModel(
         controls.update { it.copy(generatedInvoice = null) }
     }
 
+    // --- Continuous Multi-Product Barcode Scanning ---
+
     fun onBarcodeScanned(rawBarcode: String) {
         val code = rawBarcode.trim()
         if (code.isEmpty()) return
@@ -254,8 +515,18 @@ class PharmacyViewModel(
             val mode = controls.value.scannerMode
             if (found == null) {
                 if (mode == ScannerMode.ADD_RESTOCK) {
+                    if (!ensurePermission(Permission.MANAGE_INVENTORY, "إضافة أصناف جديدة تتطلب صلاحية إدارة المخزون")) {
+                        return@launch
+                    }
                     controls.update { it.copy(scannerResult = null) }
                     _events.emit(PharmacyUiEvent.OpenAddMedicineWithBarcode(code))
+                } else if (mode == ScannerMode.DISPENSE) {
+                    showFlash(
+                        title = "باركود غير مسجل",
+                        subtitle = code,
+                        isError = true,
+                    )
+                    controls.update { it.copy(scannerResult = ScannerLookupResult.NotFound(code)) }
                 } else {
                     controls.update { it.copy(scannerResult = ScannerLookupResult.NotFound(code)) }
                 }
@@ -263,17 +534,74 @@ class PharmacyViewModel(
                 when (mode) {
                     ScannerMode.CHECK, ScannerMode.ADD_RESTOCK -> {
                         controls.update { it.copy(scannerResult = ScannerLookupResult.Found(found)) }
+                        _events.emit(PharmacyUiEvent.ScanSuccessHaptic)
                     }
                     ScannerMode.DISPENSE -> {
-                        addToDispenseCart(found, showFeedback = true)
-                        controls.update { it.copy(scannerResult = ScannerLookupResult.Found(found)) }
+                        if (!ensurePermission(Permission.SELL, "ليس لديك صلاحية الصرف أو البيع")) {
+                            return@launch
+                        }
+                        if (found.quantity <= 0) {
+                            showFlash(
+                                title = "نفد من المخزون",
+                                subtitle = found.name,
+                                isError = true,
+                            )
+                            return@launch
+                        }
+                        val currentQty = controls.value.dispenseQuantities[found.id] ?: 0
+                        if (currentQty >= found.quantity) {
+                            showFlash(
+                                title = "وصلت للحد المتاح (${found.quantity})",
+                                subtitle = found.name,
+                                isError = true,
+                            )
+                            return@launch
+                        }
+                        val newQty = currentQty + 1
+                        controls.update {
+                            it.copy(
+                                dispenseQuantities = it.dispenseQuantities + (found.id to newQty),
+                                scannerResult = null, // Keep camera completely live & unblocked!
+                            )
+                        }
+                        _events.emit(PharmacyUiEvent.ScanSuccessHaptic)
+                        showFlash(
+                            title = "تمت الإضافة • ${found.name}",
+                            subtitle = "العدد الآن: $newQty × ${found.salePrice}",
+                            isError = false,
+                        )
                     }
                 }
             }
         }
     }
 
+    private fun showFlash(title: String, subtitle: String, isError: Boolean) {
+        val flashId = System.nanoTime()
+        controls.update {
+            it.copy(
+                lastScannedFlash = ScannedFlash(
+                    id = flashId,
+                    title = title,
+                    subtitle = subtitle,
+                    isError = isError,
+                ),
+            )
+        }
+        viewModelScope.launch {
+            delay(2_200L)
+            controls.update { state ->
+                if (state.lastScannedFlash?.id == flashId) {
+                    state.copy(lastScannedFlash = null)
+                } else {
+                    state
+                }
+            }
+        }
+    }
+
     fun addToDispenseCart(medicine: Medicine, showFeedback: Boolean = false) {
+        if (!ensurePermission(Permission.SELL, "ليس لديك صلاحية إضافة أصناف للبيع")) return
         if (medicine.quantity <= 0) {
             emitMessage("الدواء ${medicine.name} نفد من المخزون", isError = true)
             return
@@ -314,11 +642,13 @@ class PharmacyViewModel(
                 customerName = "",
                 discountText = "",
                 dispenseNote = "",
+                lastScannedFlash = null,
             )
         }
     }
 
     fun confirmSaleAndCreateInvoice() {
+        val actor = requirePermission(Permission.SELL, "ليس لديك صلاحية تنفيذ البيع وإصدار الفواتير") ?: return
         val snapshot = uiState.value.dispenseCart
         if (snapshot.isEmpty()) {
             emitMessage("أضف دواءً واحداً على الأقل لإصدار الفاتورة", isError = true)
@@ -335,6 +665,7 @@ class PharmacyViewModel(
                     paymentMethod = ctrl.paymentMethod,
                     discountAmount = discount,
                     note = ctrl.dispenseNote,
+                    actor = actor,
                 )
             ) {
                 is RepoResult.Success -> {
@@ -344,10 +675,12 @@ class PharmacyViewModel(
                             customerName = "",
                             discountText = "",
                             dispenseNote = "",
+                            scannerResult = null,
+                            lastScannedFlash = null,
                             generatedInvoice = res.value,
                         )
                     }
-                    viewModelScope.launch { _events.emit(PharmacyUiEvent.InvoiceCompletedHaptic) }
+                    _events.emit(PharmacyUiEvent.InvoiceCompletedHaptic)
                     emitMessage("تم إصدار الفاتورة ${res.value.invoice.invoiceNumber} وخصم المخزون")
                 }
                 is RepoResult.Error -> emitMessage(res.message, isError = true)
@@ -356,8 +689,9 @@ class PharmacyViewModel(
     }
 
     fun voidInvoice(invoiceId: Long, reason: String = "") {
+        val actor = requirePermission(Permission.VOID_INVOICES, "ليس لديك صلاحية إلغاء أو إرجاع الفواتير") ?: return
         viewModelScope.launch {
-            when (val res = repository.voidInvoice(invoiceId, reason)) {
+            when (val res = repository.voidInvoice(invoiceId, reason, actor = actor)) {
                 is RepoResult.Success -> {
                     controls.update { it.copy(generatedInvoice = res.value) }
                     emitMessage("تم إلغاء الفاتورة ${res.value.invoice.invoiceNumber} وإرجاع الكميات للمستودع")
@@ -368,8 +702,9 @@ class PharmacyViewModel(
     }
 
     fun addMedicine(medicine: Medicine, onSuccess: () -> Unit = {}) {
+        val actor = requirePermission(Permission.MANAGE_INVENTORY, "ليس لديك صلاحية إضافة أصناف جديدة") ?: return
         viewModelScope.launch {
-            when (val res = repository.addMedicine(medicine)) {
+            when (val res = repository.addMedicine(medicine, actor = actor)) {
                 is RepoResult.Success -> {
                     emitMessage("تمت إضافة ${medicine.name} وتسعيره بنجاح")
                     onSuccess()
@@ -380,8 +715,9 @@ class PharmacyViewModel(
     }
 
     fun updateMedicine(medicine: Medicine, onSuccess: () -> Unit = {}) {
+        val actor = requirePermission(Permission.MANAGE_INVENTORY, "ليس لديك صلاحية تعديل بيانات الأدوية") ?: return
         viewModelScope.launch {
-            when (val res = repository.updateMedicine(medicine)) {
+            when (val res = repository.updateMedicine(medicine, actor = actor)) {
                 is RepoResult.Success -> {
                     emitMessage("تم تحديث بطاقة ${medicine.name}")
                     onSuccess()
@@ -392,8 +728,9 @@ class PharmacyViewModel(
     }
 
     fun restockMedicine(medicineId: Long, amount: Int, note: String = "") {
+        val actor = requirePermission(Permission.MANAGE_INVENTORY, "ليس لديك صلاحية توريد المخزون") ?: return
         viewModelScope.launch {
-            when (val res = repository.restockMedicine(medicineId, amount, note)) {
+            when (val res = repository.restockMedicine(medicineId, amount, note, actor = actor)) {
                 is RepoResult.Success -> emitMessage("تم التوريد للمستودع • الرصيد الحالي: ${res.value}")
                 is RepoResult.Error -> emitMessage(res.message, isError = true)
             }
@@ -401,8 +738,9 @@ class PharmacyViewModel(
     }
 
     fun adjustStock(medicineId: Long, newQuantity: Int, note: String = "") {
+        val actor = requirePermission(Permission.MANAGE_INVENTORY, "ليس لديك صلاحية تعديل الجرد") ?: return
         viewModelScope.launch {
-            when (val res = repository.adjustStock(medicineId, newQuantity, note)) {
+            when (val res = repository.adjustStock(medicineId, newQuantity, note, actor = actor)) {
                 is RepoResult.Success -> emitMessage("تم اعتماد الجرد وتحديث الرصيد إلى ${res.value}")
                 is RepoResult.Error -> emitMessage(res.message, isError = true)
             }
@@ -410,11 +748,12 @@ class PharmacyViewModel(
     }
 
     fun sellSingleWithInvoice(medicineId: Long, amount: Int, note: String = "بيع سريع") {
+        val actor = requirePermission(Permission.SELL, "ليس لديك صلاحية تنفيذ البيع وإصدار الفواتير") ?: return
         viewModelScope.launch {
-            when (val res = repository.sellSingleWithInvoice(medicineId, amount, note)) {
+            when (val res = repository.sellSingleWithInvoice(medicineId, amount, note, actor = actor)) {
                 is RepoResult.Success -> {
                     controls.update { it.copy(generatedInvoice = res.value) }
-                    viewModelScope.launch { _events.emit(PharmacyUiEvent.InvoiceCompletedHaptic) }
+                    _events.emit(PharmacyUiEvent.InvoiceCompletedHaptic)
                     emitMessage("تم البيع وإصدار الفاتورة ${res.value.invoice.invoiceNumber}")
                 }
                 is RepoResult.Error -> emitMessage(res.message, isError = true)
@@ -423,8 +762,9 @@ class PharmacyViewModel(
     }
 
     fun deleteMedicine(medicine: Medicine, onSuccess: () -> Unit = {}) {
+        val actor = requirePermission(Permission.ADJUST_PRICES, "حذف الأصناف يتطلب صلاحية تعديل الأسعار والحذف") ?: return
         viewModelScope.launch {
-            when (val res = repository.deleteMedicine(medicine)) {
+            when (val res = repository.deleteMedicine(medicine, actor = actor)) {
                 is RepoResult.Success -> {
                     controls.update { state ->
                         state.copy(
@@ -445,6 +785,8 @@ class PharmacyViewModel(
     }
 
     fun loadDemoData() {
+        val actor = requirePermission(Permission.MANAGE_INVENTORY, "تحميل البيانات يتطلب صلاحية إدارة المخزون") ?: return
+        if (!actor.isAdmin && !actor.hasPermission(Permission.MANAGE_INVENTORY)) return
         viewModelScope.launch {
             when (val res = repository.loadSamplePharmacyData()) {
                 is RepoResult.Success -> emitMessage("تم تحميل ${res.value} أدوية مسعرة و3 فواتير تجريبية")
@@ -454,8 +796,9 @@ class PharmacyViewModel(
     }
 
     fun exportInventoryCsv(context: Context) {
+        val actor = requirePermission(Permission.EXPORT_BACKUP, "ليس لديك صلاحية التصدير") ?: return
         viewModelScope.launch {
-            when (val res = repository.exportInventoryCsv(context)) {
+            when (val res = repository.exportInventoryCsv(context, actor = actor)) {
                 is RepoResult.Success -> _events.emit(
                     PharmacyUiEvent.ShareCsvFile(res.value, "تقرير جرد المستودع والأسعار"),
                 )
@@ -465,8 +808,9 @@ class PharmacyViewModel(
     }
 
     fun exportSalesCsv(context: Context) {
+        val actor = requirePermission(Permission.EXPORT_BACKUP, "ليس لديك صلاحية التصدير") ?: return
         viewModelScope.launch {
-            when (val res = repository.exportSalesReportCsv(context)) {
+            when (val res = repository.exportSalesReportCsv(context, actor = actor)) {
                 is RepoResult.Success -> _events.emit(
                     PharmacyUiEvent.ShareCsvFile(res.value, "تقرير المبيعات والفواتير"),
                 )
@@ -476,8 +820,9 @@ class PharmacyViewModel(
     }
 
     fun prepareBackupExport() {
+        val actor = requirePermission(Permission.EXPORT_BACKUP, "ليس لديك صلاحية إنشاء نسخة احتياطية") ?: return
         viewModelScope.launch {
-            when (val res = repository.createBackupJsonString()) {
+            when (val res = repository.createBackupJsonString(actor = actor)) {
                 is RepoResult.Success -> {
                     val fileName = "pharmacy_backup_${System.currentTimeMillis() / 1000}.json"
                     _events.emit(PharmacyUiEvent.SaveBackupJson(fileName, res.value))
@@ -488,8 +833,9 @@ class PharmacyViewModel(
     }
 
     fun restoreBackupFromJson(jsonText: String) {
+        val actor = requirePermission(Permission.EXPORT_BACKUP, "ليس لديك صلاحية استعادة النسخ الاحتياطية") ?: return
         viewModelScope.launch {
-            when (val res = repository.restoreFromBackupJson(jsonText)) {
+            when (val res = repository.restoreFromBackupJson(jsonText, actor = actor)) {
                 is RepoResult.Success -> {
                     val s = res.value
                     emitMessage("تمت الاستعادة بنجاح: ${s.medicinesCount} دواء • ${s.invoicesCount} فاتورة")
@@ -501,16 +847,18 @@ class PharmacyViewModel(
 
     fun shareInvoice(invoiceWithItems: InvoiceWithItems) {
         val currency = controls.value.currencySymbol
+        val pharmacyName = uiState.value.pharmacySettings.pharmacyName.ifBlank { "صيدليتي" }
         val inv = invoiceWithItems.invoice
         val sb = StringBuilder()
-        sb.appendLine("فاتورة صيدليتي (${inv.invoiceStatus.labelAr})")
+        sb.appendLine("فاتورة $pharmacyName (${inv.invoiceStatus.labelAr})")
         sb.appendLine("رقم الفاتورة: ${inv.invoiceNumber}")
         sb.appendLine("التاريخ: ${inv.formattedDateTime()}")
+        if (inv.createdByName.isNotBlank()) sb.appendLine("الموظف: ${inv.createdByName}")
         if (inv.customerName.isNotBlank()) sb.appendLine("العميل: ${inv.customerName}")
         sb.appendLine("طريقة القيد: ${inv.paymentMethod}")
         sb.appendLine("-----------------------------")
         invoiceWithItems.items.forEach { item ->
-            sb.appendLine("${item.medicineName} × ${item.quantity} = ${"%.2f".format(item.lineTotal)} $currency")
+            sb.appendLine("${item.medicineName} | العدد: ${item.quantity} × ${"%.2f".format(item.unitSalePrice)} = ${"%.2f".format(item.lineTotal)} $currency")
         }
         sb.appendLine("-----------------------------")
         sb.appendLine("المجموع الفرعي: ${"%.2f".format(inv.subtotal)} $currency")
@@ -524,6 +872,33 @@ class PharmacyViewModel(
         viewModelScope.launch {
             _events.emit(PharmacyUiEvent.ShareInvoiceText(sb.toString(), inv.invoiceNumber))
         }
+    }
+
+    private fun currentActiveActor(): UserSummary? {
+        val user = uiState.value.currentUser ?: controls.value.currentUser
+        if (user == null || !user.isActive) {
+            emitMessage("يجب تسجيل الدخول بحساب نشط أولاً", isError = true)
+            return null
+        }
+        return user
+    }
+
+    private fun ensurePermission(permission: Permission, errorMessage: String): Boolean {
+        val actor = currentActiveActor() ?: return false
+        if (!actor.hasPermission(permission)) {
+            emitMessage(errorMessage, isError = true)
+            return false
+        }
+        return true
+    }
+
+    private fun requirePermission(permission: Permission, errorMessage: String): UserSummary? {
+        val actor = currentActiveActor() ?: return null
+        if (!actor.hasPermission(permission)) {
+            emitMessage(errorMessage, isError = true)
+            return null
+        }
+        return actor
     }
 
     private fun emitMessage(message: String, isError: Boolean = false) {

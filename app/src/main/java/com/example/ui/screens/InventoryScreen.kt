@@ -319,23 +319,25 @@ fun InventoryScreen(
             }
         }
 
-        ExtendedFloatingActionButton(
-            onClick = onAddMedicineClick,
-            icon = {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = null,
-                )
-            },
-            text = { Text("دواء جديد") },
-            shape = RoundedCornerShape(16.dp),
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 2.dp, pressedElevation = 4.dp),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(16.dp)
-                .testTag("inventory_add_fab"),
-        )
+        if (uiState.can(com.example.domain.Permission.MANAGE_INVENTORY)) {
+            ExtendedFloatingActionButton(
+                onClick = onAddMedicineClick,
+                icon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                    )
+                },
+                text = { Text("دواء جديد") },
+                shape = RoundedCornerShape(16.dp),
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 2.dp, pressedElevation = 4.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp)
+                    .testTag("inventory_add_fab"),
+            )
+        }
     }
 }

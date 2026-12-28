@@ -27,6 +27,7 @@ data class StockMovement(
     val totalValue: Double = 0.0,
     val invoiceNumber: String = "",
     val note: String = "",
+    val createdByName: String = "",
     val timestampMillis: Long = System.currentTimeMillis(),
 ) {
     val movementType: MovementType

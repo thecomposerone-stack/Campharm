@@ -14,6 +14,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Logout
+import androidx.compose.material.icons.outlined.ManageAccounts
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Search
@@ -21,6 +23,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,7 +48,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.InvoiceWithItems
-import com.example.ui.components.OfflineStatusBadge
+import com.example.data.model.PharmacySettings
+import com.example.data.model.UserSummary
+import com.example.domain.Permission
+import com.example.ui.screens.PharmacyLogoAvatar
 import com.example.ui.state.formatMoney
 import com.example.ui.theme.semanticColors
 import com.example.ui.theme.tabularMono
@@ -65,11 +71,16 @@ private val supportedCurrencies = listOf(
 @Composable
 fun DashboardHeader(
     currency: String,
+    pharmacySettings: PharmacySettings,
+    currentUser: UserSummary?,
     onCurrencyChanged: (String) -> Unit,
+    onOpenStaffManagement: () -> Unit,
+    onLogout: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val semantic = MaterialTheme.semanticColors
     var currencyMenuExpanded by remember { mutableStateOf(false) }
+    var accountMenuExpanded by remember { mutableStateOf(false) }
     val greeting = remember {
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         when (hour) {
@@ -84,17 +95,32 @@ fun DashboardHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = greeting,
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            PharmacyLogoAvatar(
+                logoPath = pharmacySettings.logoPath,
+                sizeDp = 42,
             )
-            Text(
-                text = "CamPharma • صيدليتي الذكية",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = currentUser?.let { "$greeting، ${it.displayName.substringBefore(" ")}" } ?: greeting,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = pharmacySettings.pharmacyName.ifBlank { "CamPharma • صيدليتي" } +
+                        (currentUser?.let { " • ${it.role.labelAr}" } ?: ""),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -114,7 +140,7 @@ fun DashboardHeader(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     )
                 }
                 DropdownMenu(
@@ -137,7 +163,69 @@ fun DashboardHeader(
                     }
                 }
             }
-            OfflineStatusBadge()
+
+            Box {
+                IconButton(
+                    onClick = { accountMenuExpanded = true },
+                    modifier = Modifier.testTag("dashboard_account_menu_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ManageAccounts,
+                        contentDescription = "الحساب والإدارة",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                DropdownMenu(
+                    expanded = accountMenuExpanded,
+                    onDismissRequest = { accountMenuExpanded = false },
+                ) {
+                    currentUser?.let { user ->
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(user.displayName, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "@${user.username} • ${user.role.labelAr}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            },
+                            onClick = { accountMenuExpanded = false },
+                            enabled = false,
+                        )
+                        HorizontalDivider()
+                        if (user.hasPermission(Permission.MANAGE_STAFF)) {
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.ManageAccounts, contentDescription = null)
+                                },
+                                text = { Text("إدارة العاملين والشعار") },
+                                onClick = {
+                                    accountMenuExpanded = false
+                                    onOpenStaffManagement()
+                                },
+                            )
+                        }
+                    }
+                    DropdownMenuItem(
+                        leadingIcon = {
+                            Icon(
+                                Icons.Outlined.Logout,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                        },
+                        text = {
+                            Text("تسجيل الخروج", color = MaterialTheme.colorScheme.error)
+                        },
+                        onClick = {
+                            accountMenuExpanded = false
+                            onLogout()
+                        },
+                    )
+                }
+            }
         }
     }
 }
@@ -260,6 +348,7 @@ fun QuickActionTile(
 fun RecentInvoiceRowCard(
     invoiceWithItems: InvoiceWithItems,
     currency: String,
+    showProfit: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -324,11 +413,13 @@ fun RecentInvoiceRowCard(
                     style = MaterialTheme.typography.titleSmall.tabularMono(FontWeight.Bold),
                     color = if (inv.isVoided) semantic.danger else MaterialTheme.colorScheme.primary,
                 )
-                Text(
-                    text = if (inv.isVoided) "مرتجعة" else "ربح ${formatMoney(inv.totalProfit, currency)}",
-                    style = MaterialTheme.typography.labelSmall.tabularMono(FontWeight.Normal),
-                    color = if (inv.isVoided) MaterialTheme.colorScheme.outline else semantic.info,
-                )
+                if (showProfit) {
+                    Text(
+                        text = if (inv.isVoided) "مرتجعة" else "ربح ${formatMoney(inv.totalProfit, currency)}",
+                        style = MaterialTheme.typography.labelSmall.tabularMono(FontWeight.Normal),
+                        color = if (inv.isVoided) MaterialTheme.colorScheme.outline else semantic.info,
+                    )
+                }
             }
         }
     }

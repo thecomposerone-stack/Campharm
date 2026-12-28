@@ -32,6 +32,7 @@ data class Invoice(
     val status: String = InvoiceStatus.COMPLETED.name,
     val voidedAtMillis: Long? = null,
     val voidReason: String = "",
+    val createdByName: String = "",
     val createdAtMillis: Long = System.currentTimeMillis(),
 ) {
     val invoiceStatus: InvoiceStatus

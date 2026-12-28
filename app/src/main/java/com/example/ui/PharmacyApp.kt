@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Summarize
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -75,6 +76,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.R
 import com.example.data.model.Medicine
+import com.example.domain.Permission
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DispenseScreen
 import com.example.ui.screens.InventoryScreen
@@ -83,6 +86,7 @@ import com.example.ui.screens.LogsAlertsScreen
 import com.example.ui.screens.MedicineDetailSheet
 import com.example.ui.screens.MedicineFormSheet
 import com.example.ui.screens.ScannerScreen
+import com.example.ui.screens.StaffManagementSheet
 import com.example.ui.state.InventoryFilter
 import com.example.ui.state.ScannerMode
 import com.example.ui.theme.semanticColors
@@ -128,6 +132,7 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
         val snackbarHostState = remember { SnackbarHostState() }
 
         var showFormSheet by remember { mutableStateOf(false) }
+        var showStaffSheet by remember { mutableStateOf(false) }
         var editingMedicine by remember { mutableStateOf<Medicine?>(null) }
         var prefilledBarcode by remember { mutableStateOf("") }
         var detailMedicineId by remember { mutableStateOf<Long?>(null) }
@@ -180,6 +185,9 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                     is PharmacyUiEvent.InvoiceCompletedHaptic -> {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     }
+                    is PharmacyUiEvent.ScanSuccessHaptic -> {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
                     is PharmacyUiEvent.OpenAddMedicineWithBarcode -> {
                         editingMedicine = null
                         prefilledBarcode = event.barcode
@@ -213,6 +221,77 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                     }
                 }
             }
+        }
+
+        // Gate app behind initial Admin Setup or Login screen
+        if (!uiState.isAuthChecked) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator()
+            }
+            return@CompositionLocalProvider
+        }
+
+        val activeUser = uiState.currentUser
+        if (!uiState.hasAdminAccount || activeUser == null) {
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                contentWindowInsets = WindowInsets.safeDrawing,
+            ) { _ ->
+                AuthScreen(
+                    hasAdminAccount = uiState.hasAdminAccount,
+                    pharmacySettings = uiState.pharmacySettings,
+                    authErrorMessage = uiState.authErrorMessage,
+                    authBusy = uiState.authBusy,
+                    onClearError = { viewModel.clearAuthError() },
+                    onImportLogo = { uri, onSaved ->
+                        viewModel.importLogoFromUri(context, uri, onSaved)
+                    },
+                    onBootstrapAdmin = { displayName, username, password, pharmacyName, logoPath ->
+                        viewModel.bootstrapAdmin(displayName, username, password, pharmacyName, logoPath)
+                    },
+                    onLogin = { username, password ->
+                        viewModel.login(username, password)
+                    },
+                )
+            }
+            return@CompositionLocalProvider
+        }
+
+        if (showStaffSheet && activeUser.hasPermission(Permission.MANAGE_STAFF)) {
+            StaffManagementSheet(
+                currentUser = activeUser,
+                users = uiState.allUsers,
+                pharmacySettings = uiState.pharmacySettings,
+                onDismiss = { showStaffSheet = false },
+                onImportLogo = { uri, onSaved ->
+                    viewModel.importLogoFromUri(context, uri, onSaved)
+                },
+                onUpdateBranding = { name, logoPath ->
+                    viewModel.updatePharmacyBranding(name, logoPath)
+                },
+                onCreateStaff = { displayName, username, password, role, perms, onSuccess ->
+                    viewModel.createStaffAccount(displayName, username, password, role, perms, onSuccess)
+                },
+                onUpdatePermissions = { userId, displayName, role, perms, onSuccess ->
+                    viewModel.updateStaffPermissions(userId, displayName, role, perms, onSuccess)
+                },
+                onToggleActive = { userId, isActive ->
+                    viewModel.toggleStaffActive(userId, isActive)
+                },
+                onUnlock = { userId ->
+                    viewModel.unlockAccount(userId)
+                },
+                onResetPassword = { userId, newPassword, onSuccess ->
+                    viewModel.resetStaffPassword(userId, newPassword, onSuccess)
+                },
+                onDeleteStaff = { userId ->
+                    viewModel.deleteStaffAccount(userId)
+                },
+            )
         }
 
         if (showFormSheet) {
@@ -273,6 +352,9 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                 onAdjust = { newQty, note ->
                     viewModel.adjustStock(activeDetailMedicine.id, newQty, note)
                 },
+                canSell = uiState.can(Permission.SELL),
+                canManageInventory = uiState.can(Permission.MANAGE_INVENTORY),
+                canAdjustPrices = uiState.can(Permission.ADJUST_PRICES),
             )
         }
 
@@ -280,6 +362,10 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
             InvoiceReceiptSheet(
                 invoiceWithItems = invWithItems,
                 currency = uiState.currencySymbol,
+                pharmacyName = uiState.pharmacySettings.pharmacyName.ifBlank { "صيدليتي" },
+                pharmacyLogoPath = uiState.pharmacySettings.logoPath,
+                canVoidInvoice = uiState.can(Permission.VOID_INVOICES),
+                canViewProfit = uiState.can(Permission.VIEW_REPORTS),
                 onDismiss = { viewModel.dismissGeneratedInvoice() },
                 onShare = { viewModel.shareInvoice(invWithItems) },
                 onVoidInvoice = { reason -> viewModel.voidInvoice(invWithItems.invoice.id, reason) },
@@ -301,7 +387,9 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                             alertsCount = uiState.metrics.totalAlertsCount,
                             onSelectRoute = ::navigateTopLevel,
                             onOpenScanner = {
-                                viewModel.onScannerModeChanged(ScannerMode.CHECK)
+                                viewModel.onScannerModeChanged(
+                                    if (uiState.can(Permission.SELL)) ScannerMode.DISPENSE else ScannerMode.CHECK,
+                                )
                                 navigateTopLevel(Routes.SCANNER)
                             },
                         )
@@ -319,7 +407,9 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                             header = {
                                 FloatingActionButton(
                                     onClick = {
-                                        viewModel.onScannerModeChanged(ScannerMode.CHECK)
+                                        viewModel.onScannerModeChanged(
+                                            if (uiState.can(Permission.SELL)) ScannerMode.DISPENSE else ScannerMode.CHECK,
+                                        )
                                         navigateTopLevel(Routes.SCANNER)
                                     },
                                     containerColor = MaterialTheme.colorScheme.primary,
@@ -390,6 +480,13 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                                 onMedicineClick = { med -> detailMedicineId = med.id },
                                 onInvoiceClick = { inv -> viewModel.openInvoiceViewer(inv) },
                                 onLoadDemoData = { viewModel.loadDemoData() },
+                                onOpenStaffManagement = { showStaffSheet = true },
+                                onLogout = {
+                                    showStaffSheet = false
+                                    detailMedicineId = null
+                                    showFormSheet = false
+                                    viewModel.logout()
+                                },
                             )
                         }
 
@@ -430,6 +527,9 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                                     showFormSheet = true
                                 },
                                 onOpenMedicineDetail = { med -> detailMedicineId = med.id },
+                                onUpdateCartQuantity = { med, qty -> viewModel.updateCartItemQuantity(med, qty) },
+                                onClearCart = { viewModel.clearDispenseCart() },
+                                onFinishAndCreateInvoice = { viewModel.confirmSaleAndCreateInvoice() },
                                 onGoToDispenseCart = { navigateTopLevel(Routes.DISPENSE) },
                             )
                         }

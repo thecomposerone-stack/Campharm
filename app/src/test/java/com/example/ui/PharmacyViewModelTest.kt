@@ -60,10 +60,24 @@ class PharmacyViewModelTest {
         Dispatchers.resetMain()
     }
 
+    private suspend fun bootstrapAndWaitForAdmin() {
+        viewModel.bootstrapAdmin(
+            displayName = "المدير",
+            username = "admin",
+            password = "AdminPass123",
+            pharmacyName = "صيدليتي",
+            logoPath = "",
+        )
+        withTimeout(5_000) {
+            viewModel.uiState.first { it.hasAdminAccount && it.currentUser?.isAdmin == true }
+        }
+    }
+
     @Test
     fun `search filter and FEFO sort update PharmacyUiState reactively`() = runBlocking {
         val collector = launch(Dispatchers.Main) { viewModel.uiState.collect() }
         try {
+            bootstrapAndWaitForAdmin()
             val now = System.currentTimeMillis()
             val soon = now + TimeUnit.DAYS.toMillis(20)
             val later = now + TimeUnit.DAYS.toMillis(200)
@@ -100,16 +114,22 @@ class PharmacyViewModelTest {
     }
 
     @Test
-    fun `barcode scan resolves found and not found states and adds to cart in DISPENSE mode`() = runBlocking {
+    fun `continuous DISPENSE scanning adds multiple products without blocking camera`() = runBlocking {
         val collector = launch(Dispatchers.Main) { viewModel.uiState.collect() }
         try {
+            bootstrapAndWaitForAdmin()
             assertTrue(
                 repository.addMedicine(
                     Medicine(name = "بنادول", barcode = "6281234567890", costPrice = 8.0, salePrice = 14.0, quantity = 6),
                 ) is RepoResult.Success,
             )
+            assertTrue(
+                repository.addMedicine(
+                    Medicine(name = "أموكسيسيلين", barcode = "6281234567891", costPrice = 15.0, salePrice = 25.0, quantity = 5),
+                ) is RepoResult.Success,
+            )
             withTimeout(5_000) {
-                viewModel.uiState.first { it.allMedicines.size == 1 }
+                viewModel.uiState.first { it.allMedicines.size == 2 }
             }
 
             viewModel.onScannerModeChanged(ScannerMode.CHECK)
@@ -119,24 +139,32 @@ class PharmacyViewModelTest {
             }
             assertEquals("0000000000000", (notFound.scannerResult as ScannerLookupResult.NotFound).barcode)
 
+            // Switch to continuous DISPENSE mode and scan two products back-to-back
             viewModel.onScannerModeChanged(ScannerMode.DISPENSE)
             viewModel.onBarcodeScanned("6281234567890")
-            val foundState = withTimeout(5_000) {
-                viewModel.uiState.first {
-                    it.scannerResult is ScannerLookupResult.Found && it.dispenseCart.size == 1
-                }
+            val afterFirst = withTimeout(5_000) {
+                viewModel.uiState.first { it.dispenseCart.size == 1 && it.lastScannedFlash != null }
             }
-            assertEquals("بنادول", (foundState.scannerResult as ScannerLookupResult.Found).medicine.name)
-            assertEquals(1, foundState.cartTotalUnits)
+            // Camera must stay completely unblocked (scannerResult == null)
+            assertNull(afterFirst.scannerResult)
+
+            viewModel.onBarcodeScanned("6281234567891")
+            val afterSecond = withTimeout(5_000) {
+                viewModel.uiState.first { it.dispenseCart.size == 2 }
+            }
+            assertNull(afterSecond.scannerResult)
+            assertEquals(2, afterSecond.cartTotalUnits)
+            assertEquals(39.0, afterSecond.cartNetTotal, 0.001)
         } finally {
             collector.cancel()
         }
     }
 
     @Test
-    fun `confirmSale opens InvoiceReceiptSheet and voidInvoice restores stock and clears revenue`() = runBlocking {
+    fun `confirmSale opens InvoiceReceiptSheet with cashier name and voidInvoice restores stock`() = runBlocking {
         val collector = launch(Dispatchers.Main) { viewModel.uiState.collect() }
         try {
+            bootstrapAndWaitForAdmin()
             val medId = (repository.addMedicine(
                 Medicine(name = "كريم جلدي", barcode = "999888", costPrice = 10.0, salePrice = 25.0, quantity = 8),
             ) as RepoResult.Success).value
@@ -164,6 +192,7 @@ class PharmacyViewModelTest {
 
             val receipt = afterSale.generatedInvoice!!
             assertEquals(70.0, receipt.invoice.netTotal, 0.001)
+            assertEquals("المدير", receipt.invoice.createdByName)
             assertEquals(InvoiceStatus.COMPLETED, receipt.invoice.invoiceStatus)
 
             viewModel.voidInvoice(receipt.invoice.id, "طلب العميل")

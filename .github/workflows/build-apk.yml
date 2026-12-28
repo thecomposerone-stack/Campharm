@@ -39,11 +39,16 @@ jobs:
             if [ -f debug.keystore.base64 ]; then
               base64 --decode debug.keystore.base64 > debug.keystore
             else
-              keytool -genkeypair -v -keystore debug.keystore \
-                -storepass android -alias androiddebugkey -keypass android \
-                -keyalg RSA -keysize 2048 -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
+              echo "ERROR: debug.keystore.base64 is missing! Refusing to generate a random key that would conflict with installed APKs."
+              exit 1
             fi
+          fi
+          ACTUAL_SHA256="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | awk '/SHA256:/ {print $2; exit}')"
+          echo "Signing keystore SHA-256: $ACTUAL_SHA256"
+          EXPECTED_SHA256="7D:4C:8C:B9:0C:74:08:15:C9:0C:B8:E9:FC:2F:F0:61:D2:B3:35:91:3A:75:7D:E9:23:C1:9A:45:0C:D5:7C:3A"
+          if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
+            echo "ERROR: Keystore fingerprint mismatch! Expected $EXPECTED_SHA256"
+            exit 1
           fi
 
       - name: Setup Gradle

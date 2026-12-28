@@ -70,6 +70,8 @@ fun DashboardScreen(
     onMedicineClick: (Medicine) -> Unit,
     onInvoiceClick: (InvoiceWithItems) -> Unit,
     onLoadDemoData: () -> Unit,
+    onOpenStaffManagement: () -> Unit = {},
+    onLogout: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val currency = uiState.currencySymbol
@@ -88,10 +90,25 @@ fun DashboardScreen(
                     .widthIn(max = 720.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                DashboardHeader(currency = currency, onCurrencyChanged = onCurrencyChanged)
+                DashboardHeader(
+                    currency = currency,
+                    pharmacySettings = uiState.pharmacySettings,
+                    currentUser = uiState.currentUser,
+                    onCurrencyChanged = onCurrencyChanged,
+                    onOpenStaffManagement = onOpenStaffManagement,
+                    onLogout = onLogout,
+                )
                 UnifiedDashboardSearchBar(
                     onSearchSubmit = onSearchSubmit,
-                    onScanClick = { onOpenScanner(ScannerMode.CHECK) },
+                    onScanClick = {
+                        onOpenScanner(
+                            if (uiState.can(com.example.domain.Permission.SELL)) {
+                                ScannerMode.DISPENSE
+                            } else {
+                                ScannerMode.CHECK
+                            },
+                        )
+                    },
                 )
             }
         }
@@ -281,6 +298,7 @@ fun DashboardScreen(
                         RecentInvoiceRowCard(
                             invoiceWithItems = invWithItems,
                             currency = currency,
+                            showProfit = uiState.can(com.example.domain.Permission.VIEW_REPORTS),
                             onClick = { onInvoiceClick(invWithItems) },
                             modifier = Modifier.widthIn(max = 720.dp),
                         )

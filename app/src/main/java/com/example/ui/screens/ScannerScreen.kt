@@ -8,10 +8,14 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,30 +24,40 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RemoveShoppingCart
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -66,13 +80,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.model.Medicine
+import com.example.domain.Permission
 import com.example.ui.components.BarcodeScannerView
 import com.example.ui.components.ExpiryBadge
 import com.example.ui.components.StockStatusBadge
+import com.example.ui.state.DispenseCartItem
 import com.example.ui.state.PharmacyUiState
 import com.example.ui.state.ScannerLookupResult
 import com.example.ui.state.ScannerMode
@@ -90,6 +107,9 @@ fun ScannerScreen(
     onQuickRestock: (Medicine, Int) -> Unit,
     onAddNewWithBarcode: (String) -> Unit,
     onOpenMedicineDetail: (Medicine) -> Unit,
+    onUpdateCartQuantity: (Medicine, Int) -> Unit,
+    onClearCart: () -> Unit,
+    onFinishAndCreateInvoice: () -> Unit,
     onGoToDispenseCart: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -104,6 +124,9 @@ fun ScannerScreen(
     var torchEnabled by remember { mutableStateOf(false) }
     var showManualDialog by remember { mutableStateOf(false) }
     var manualBarcode by remember { mutableStateOf("") }
+
+    val canSell = uiState.can(Permission.SELL)
+    val canManageInventory = uiState.can(Permission.MANAGE_INVENTORY)
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -145,7 +168,7 @@ fun ScannerScreen(
                     },
                     modifier = Modifier.testTag("manual_barcode_submit"),
                 ) {
-                    Text("بحث / تطبيق")
+                    Text("بحث / إضافة")
                 }
             },
             dismissButton = {
@@ -164,10 +187,11 @@ fun ScannerScreen(
         if (hasCameraPermission) {
             BarcodeScannerView(
                 torchEnabled = torchEnabled,
+                // In DISPENSE mode, camera NEVER pauses so multiple products can be scanned continuously!
                 isScanningPaused = uiState.scannerResult != null && uiState.scannerMode != ScannerMode.DISPENSE,
                 accentColor = when (uiState.scannerMode) {
                     ScannerMode.CHECK -> Color(0xFF34D399)
-                    ScannerMode.DISPENSE -> Color(0xFFF59E0B)
+                    ScannerMode.DISPENSE -> Color(0xFF10B981)
                     ScannerMode.ADD_RESTOCK -> Color(0xFF0EA5E9)
                 },
                 onBarcodeDetected = onBarcodeDetected,
@@ -251,8 +275,8 @@ fun ScannerScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(
@@ -263,7 +287,11 @@ fun ScannerScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = stringResource(R.string.scanner_title),
+                    text = if (uiState.scannerMode == ScannerMode.DISPENSE) {
+                        "مسح متواصل للفاتورة"
+                    } else {
+                        stringResource(R.string.scanner_title)
+                    },
                     style = MaterialTheme.typography.titleLarge,
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
@@ -302,61 +330,188 @@ fun ScannerScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             ) {
                 ScannerMode.entries.forEach { mode ->
-                    val selected = uiState.scannerMode == mode
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onModeChanged(mode) },
-                        label = { Text(mode.labelAr, maxLines = 1) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = Color.Black.copy(alpha = 0.55f),
-                            labelColor = Color.White,
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = Color.White,
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
+                    val enabled = when (mode) {
+                        ScannerMode.DISPENSE -> canSell
+                        ScannerMode.ADD_RESTOCK -> canManageInventory
+                        ScannerMode.CHECK -> true
+                    }
+                    if (enabled) {
+                        val selected = uiState.scannerMode == mode
+                        FilterChip(
                             selected = selected,
-                            borderColor = Color.White.copy(alpha = 0.3f),
-                        ),
-                        modifier = Modifier.testTag("scanner_mode_${mode.name.lowercase()}"),
-                    )
+                            onClick = { onModeChanged(mode) },
+                            label = {
+                                Text(
+                                    text = if (mode == ScannerMode.DISPENSE) "بيع متواصل" else mode.labelAr,
+                                    maxLines = 1,
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = Color.Black.copy(alpha = 0.45f),
+                                labelColor = Color.White,
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = Color.White,
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = Color.White.copy(alpha = 0.25f),
+                            ),
+                            modifier = Modifier.testTag("scanner_mode_${mode.name.lowercase()}"),
+                        )
+                    }
                 }
             }
 
-            if (hasCameraPermission) {
+            // Brief translucent flash banner whenever an item is scanned in continuous mode
+            AnimatedVisibility(
+                visible = uiState.lastScannedFlash != null,
+                enter = fadeIn() + slideInVertically { -it / 2 },
+                exit = fadeOut() + slideOutVertically { -it / 2 },
+            ) {
+                uiState.lastScannedFlash?.let { flash ->
+                    Surface(
+                        color = if (flash.isError) {
+                            Color(0xFF991B1B).copy(alpha = 0.82f)
+                        } else {
+                            Color(0xFF065F46).copy(alpha = 0.82f)
+                        },
+                        shape = RoundedCornerShape(50.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                        modifier = Modifier.testTag("scanner_flash_banner"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (flash.isError) Icons.Rounded.ErrorOutline else Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Column {
+                                Text(
+                                    text = flash.title,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = flash.subtitle,
+                                    style = MaterialTheme.typography.labelSmall.tabularMono(),
+                                    color = Color.White.copy(alpha = 0.9f),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (hasCameraPermission && uiState.lastScannedFlash == null) {
                 Surface(
-                    color = Color.Black.copy(alpha = 0.52f),
+                    color = Color.Black.copy(alpha = 0.42f),
                     shape = RoundedCornerShape(50.dp),
                 ) {
                     Text(
-                        text = stringResource(R.string.scanner_hint),
-                        style = MaterialTheme.typography.labelMedium,
+                        text = if (uiState.scannerMode == ScannerMode.DISPENSE) {
+                            "امسح المنتجات واحداً تلو الآخر — تُضاف تلقائياً دون توقف الكاميرا"
+                        } else {
+                            stringResource(R.string.scanner_hint)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.92f),
+                        textAlign = TextAlign.Center,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                     )
                 }
             }
         }
 
-        // Bottom live cart chip when in Dispense mode
-        if (uiState.scannerMode == ScannerMode.DISPENSE && uiState.dispenseCart.isNotEmpty() && uiState.scannerResult == null) {
-            Button(
-                onClick = onGoToDispenseCart,
-                shape = RoundedCornerShape(50.dp),
+        // --- CONTINUOUS DISPENSE TRANSPARENT HUD OVERLAY ---
+        if (uiState.scannerMode == ScannerMode.DISPENSE) {
+            Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 24.dp)
-                    .testTag("scanner_open_cart_button"),
+                    .fillMaxWidth()
+                    .widthIn(max = 680.dp)
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(Icons.Rounded.ShoppingBag, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.size(8.dp))
-                Text("عرض سلة الصرف (${uiState.cartTotalUnits} وحدة)")
+                // Compact translucent NotFound banner (never blocks scanning next product!)
+                AnimatedVisibility(
+                    visible = uiState.scannerResult is ScannerLookupResult.NotFound,
+                    enter = fadeIn() + slideInVertically { it / 2 },
+                    exit = fadeOut() + slideOutVertically { it / 2 },
+                ) {
+                    val notFound = uiState.scannerResult as? ScannerLookupResult.NotFound
+                    if (notFound != null) {
+                        Surface(
+                            color = Color(0xFF1F2937).copy(alpha = 0.80f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "باركود غير مسجل",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color(0xFFFCD34D),
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = notFound.barcode,
+                                        style = MaterialTheme.typography.labelSmall.tabularMono(),
+                                        color = Color.White.copy(alpha = 0.85f),
+                                    )
+                                }
+                                if (canManageInventory) {
+                                    TextButton(
+                                        onClick = {
+                                            val code = notFound.barcode
+                                            onDismissResult()
+                                            onAddNewWithBarcode(code)
+                                        },
+                                    ) {
+                                        Text("إضافة الصنف", color = Color(0xFF34D399), fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                IconButton(onClick = onDismissResult) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "إغلاق", tint = Color.White)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Translucent Live Scanned Items Cart HUD
+                TransparentScannedCartHud(
+                    cartItems = uiState.dispenseCart,
+                    currencySymbol = uiState.currencySymbol,
+                    totalUnits = uiState.cartTotalUnits,
+                    netTotal = uiState.cartNetTotal,
+                    onUpdateQuantity = onUpdateCartQuantity,
+                    onClearCart = onClearCart,
+                    onOpenFullCart = onGoToDispenseCart,
+                    onFinishAndCreateInvoice = onFinishAndCreateInvoice,
+                )
             }
         }
 
-        // Instant Barcode Result Sheet
+        // --- Non-dispense Result Sheet (CHECK / ADD_RESTOCK) ---
         AnimatedVisibility(
-            visible = uiState.scannerResult != null,
+            visible = uiState.scannerMode != ScannerMode.DISPENSE && uiState.scannerResult != null,
             enter = slideInVertically { it },
             exit = slideOutVertically { it },
             modifier = Modifier
@@ -459,60 +614,51 @@ fun ScannerScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Button(
-                                    onClick = { onQuickDispenseOne(med) },
-                                    enabled = med.quantity > 0,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("scanner_quick_dispense_one"),
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.RemoveShoppingCart,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Spacer(modifier = Modifier.size(6.dp))
-                                    Text("بيع + فاتورة")
+                                if (canSell) {
+                                    Button(
+                                        onClick = { onQuickDispenseOne(med) },
+                                        enabled = med.quantity > 0,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("scanner_quick_dispense_one"),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.RemoveShoppingCart,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(modifier = Modifier.size(6.dp))
+                                        Text("بيع + فاتورة")
+                                    }
                                 }
-                                FilledTonalButton(
-                                    onClick = { onQuickRestock(med, 10) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("scanner_quick_restock"),
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.LocalShipping,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Spacer(modifier = Modifier.size(6.dp))
-                                    Text("توريد +10")
+                                if (canManageInventory) {
+                                    FilledTonalButton(
+                                        onClick = { onQuickRestock(med, 10) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("scanner_quick_restock"),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.LocalShipping,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(modifier = Modifier.size(6.dp))
+                                        Text("توريد +10")
+                                    }
                                 }
                             }
 
-                            Row(
+                            OutlinedButton(
+                                onClick = {
+                                    onDismissResult()
+                                    onOpenMedicineDetail(med)
+                                },
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                OutlinedButton(
-                                    onClick = {
-                                        onDismissResult()
-                                        onOpenMedicineDetail(med)
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.size(6.dp))
-                                    Text("التفاصيل")
-                                }
-                                if (uiState.scannerMode == ScannerMode.DISPENSE) {
-                                    OutlinedButton(
-                                        onClick = onGoToDispenseCart,
-                                        modifier = Modifier.weight(1f),
-                                    ) {
-                                        Text("السلة (${uiState.cartTotalUnits})")
-                                    }
-                                }
+                                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.size(6.dp))
+                                Text("عرض التفاصيل الكاملة")
                             }
                         }
                     }
@@ -562,29 +708,232 @@ fun ScannerScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
-                                text = "هذا الدواء غير موجود في قاعدة البيانات المحلية. يمكنك إضافته الآن مع تعبئة الباركود تلقائياً.",
+                                text = "هذا الدواء غير موجود في قاعدة البيانات المحلية.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Button(
-                                onClick = {
-                                    val code = res.barcode
-                                    onDismissResult()
-                                    onAddNewWithBarcode(code)
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("scanner_add_unknown_button"),
-                            ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.size(6.dp))
-                                Text("إضافة هذا الدواء الجديد")
+                            if (canManageInventory) {
+                                Button(
+                                    onClick = {
+                                        val code = res.barcode
+                                        onDismissResult()
+                                        onAddNewWithBarcode(code)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("scanner_add_unknown_button"),
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.size(6.dp))
+                                    Text("إضافة هذا الدواء الجديد")
+                                }
                             }
                         }
                     }
                 }
 
                 null -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransparentScannedCartHud(
+    cartItems: List<DispenseCartItem>,
+    currencySymbol: String,
+    totalUnits: Int,
+    netTotal: Double,
+    onUpdateQuantity: (Medicine, Int) -> Unit,
+    onClearCart: () -> Unit,
+    onOpenFullCart: () -> Unit,
+    onFinishAndCreateInvoice: () -> Unit,
+) {
+    Surface(
+        color = Color(0xFF0A1412).copy(alpha = 0.62f),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize()
+            .testTag("scanner_transparent_cart_hud"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (cartItems.isEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ShoppingBag,
+                        contentDescription = null,
+                        tint = Color(0xFF6EE7B7),
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = "وجّه الكاميرا نحو أول منتج لإضافته هنا بشفافية دون توقف المسح",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.88f),
+                    )
+                }
+            } else {
+                // Header row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ShoppingBag,
+                            contentDescription = null,
+                            tint = Color(0xFF6EE7B7),
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "المنتجات الممسوحة (${cartItems.size} صنف • $totalUnits وحدة)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "تفاصيل السلة",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF7DD3FC),
+                            modifier = Modifier
+                                .clickable(onClick = onOpenFullCart)
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                        IconButton(onClick = onClearCart) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "تفريغ السلة",
+                                tint = Color(0xFFFCA5A5),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Compact scrollable transparent list of scanned products
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 164.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(items = cartItems.reversed(), key = { it.medicine.id }) { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    color = Color.White.copy(alpha = 0.08f),
+                                    shape = RoundedCornerShape(10.dp),
+                                )
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.medicine.name,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${formatMoney(item.medicine.salePrice, currencySymbol)} × ${item.quantity} = ${formatMoney(item.lineTotal, currencySymbol)}",
+                                    style = MaterialTheme.typography.labelSmall.tabularMono(),
+                                    color = Color(0xFF6EE7B7),
+                                    maxLines = 1,
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { onUpdateQuantity(item.medicine, item.quantity - 1) },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Remove,
+                                        contentDescription = "إنقاص الكمية",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                Text(
+                                    text = "${item.quantity}",
+                                    style = MaterialTheme.typography.labelLarge.tabularMono(FontWeight.Bold),
+                                    color = Color.White,
+                                )
+                                IconButton(
+                                    onClick = { onUpdateQuantity(item.medicine, item.quantity + 1) },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = "زيادة الكمية",
+                                        tint = Color(0xFF6EE7B7),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
+
+                // Sticky live total + Issue Invoice button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column {
+                        Text(
+                            text = "الإجمالي الحالي",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.72f),
+                        )
+                        Text(
+                            text = formatMoney(netTotal, currencySymbol),
+                            style = MaterialTheme.typography.titleMedium.tabularMono(FontWeight.Bold),
+                            color = Color.White,
+                        )
+                    }
+                    Button(
+                        onClick = onFinishAndCreateInvoice,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF0D7A67),
+                            contentColor = Color.White,
+                        ),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("scanner_issue_invoice_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ReceiptLong,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text("إصدار الفاتورة")
+                    }
+                }
             }
         }
     }

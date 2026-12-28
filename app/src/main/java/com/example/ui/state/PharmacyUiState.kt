@@ -4,11 +4,14 @@ import com.example.data.model.ExpiryStatus
 import com.example.data.model.InvoiceWithItems
 import com.example.data.model.Medicine
 import com.example.data.model.PaymentMethod
+import com.example.data.model.PharmacySettings
 import com.example.data.model.StockMovement
 import com.example.data.model.StockStatus
+import com.example.data.model.UserSummary
 import com.example.domain.InventoryRules
 import com.example.domain.InvoiceCalculator
 import com.example.domain.InvoiceLineInput
+import com.example.domain.Permission
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -115,6 +118,13 @@ data class AnalyticsSnapshot(
     val topSellingMedicines: List<TopSellingMedicineItem> = emptyList(),
 )
 
+data class ScannedFlash(
+    val id: Long,
+    val title: String,
+    val subtitle: String,
+    val isError: Boolean = false,
+)
+
 sealed interface ScannerLookupResult {
     data class Found(val medicine: Medicine) : ScannerLookupResult
     data class NotFound(val barcode: String) : ScannerLookupResult
@@ -122,6 +132,13 @@ sealed interface ScannerLookupResult {
 
 data class PharmacyUiState(
     val isLoaded: Boolean = false,
+    val isAuthChecked: Boolean = false,
+    val hasAdminAccount: Boolean = false,
+    val currentUser: UserSummary? = null,
+    val allUsers: List<UserSummary> = emptyList(),
+    val pharmacySettings: PharmacySettings = PharmacySettings(),
+    val authErrorMessage: String? = null,
+    val authBusy: Boolean = false,
     val allMedicines: List<Medicine> = emptyList(),
     val filteredMedicines: List<Medicine> = emptyList(),
     val allMovements: List<StockMovement> = emptyList(),
@@ -142,10 +159,12 @@ data class PharmacyUiState(
     val paymentMethod: PaymentMethod = PaymentMethod.CASH,
     val discountText: String = "",
     val dispenseNote: String = "",
-    val scannerMode: ScannerMode = ScannerMode.CHECK,
+    val scannerMode: ScannerMode = ScannerMode.DISPENSE,
     val scannerResult: ScannerLookupResult? = null,
+    val lastScannedFlash: ScannedFlash? = null,
     val generatedInvoice: InvoiceWithItems? = null,
 ) {
+    fun can(permission: Permission): Boolean = currentUser?.hasPermission(permission) == true
     private val cartCalc
         get() = InvoiceCalculator.calculateTotals(
             lines = dispenseCart.map {

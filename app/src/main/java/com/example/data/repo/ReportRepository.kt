@@ -161,6 +161,7 @@ class ReportRepository(
                             put("status", inv.status)
                             if (inv.voidedAtMillis != null) put("voidedAtMillis", inv.voidedAtMillis)
                             put("voidReason", inv.voidReason)
+                            put("createdByName", inv.createdByName)
                             put("createdAtMillis", inv.createdAtMillis)
                             put("items", JSONArray().apply {
                                 iw.items.forEach { it ->
@@ -196,6 +197,7 @@ class ReportRepository(
                             put("totalValue", mv.totalValue)
                             put("invoiceNumber", mv.invoiceNumber)
                             put("note", mv.note)
+                            put("createdByName", mv.createdByName)
                             put("timestampMillis", mv.timestampMillis)
                         })
                     }
@@ -283,6 +285,7 @@ class ReportRepository(
                         status = o.optString("status", InvoiceStatus.COMPLETED.name),
                         voidedAtMillis = if (o.has("voidedAtMillis")) o.getLong("voidedAtMillis") else null,
                         voidReason = o.optString("voidReason", ""),
+                        createdByName = o.optString("createdByName", ""),
                         createdAtMillis = o.optLong("createdAtMillis", System.currentTimeMillis()),
                     )
                     val itemsJson = o.getJSONArray("items")
@@ -320,6 +323,7 @@ class ReportRepository(
                         totalValue = o.optDouble("totalValue", 0.0),
                         invoiceNumber = o.optString("invoiceNumber", ""),
                         note = o.optString("note", ""),
+                        createdByName = o.optString("createdByName", ""),
                         timestampMillis = o.optLong("timestampMillis", System.currentTimeMillis()),
                     )
                 }

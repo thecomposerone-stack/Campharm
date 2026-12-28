@@ -10,8 +10,11 @@ import com.example.data.model.Medicine
 import com.example.data.model.MedicineCategory
 import com.example.data.model.MovementType
 import com.example.data.model.PaymentMethod
+import com.example.data.model.PharmacySettings
 import com.example.data.model.StockMovement
+import com.example.data.model.UserSummary
 import com.example.data.model.WarehouseSection
+import com.example.data.repo.AuthRepository
 import com.example.data.repo.BackupRestoreSummary
 import com.example.data.repo.DispenseRequestItem
 import com.example.data.repo.MedicineRepository
@@ -19,6 +22,7 @@ import com.example.data.repo.RepoResult
 import com.example.data.repo.ReportRepository
 import com.example.data.repo.SalesInvoiceRepository
 import com.example.data.repo.StockMovementRepository
+import com.example.domain.Permission
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -30,7 +34,8 @@ import java.util.Locale
 
 /**
  * Clean facade delegating to specialized repositories:
- * [MedicineRepository], [SalesInvoiceRepository], [StockMovementRepository], [ReportRepository].
+ * [MedicineRepository], [SalesInvoiceRepository], [StockMovementRepository],
+ * [ReportRepository], and [AuthRepository].
  */
 class PharmacyRepository(
     private val database: PharmacyDatabase,
@@ -38,22 +43,82 @@ class PharmacyRepository(
     val sales: SalesInvoiceRepository = SalesInvoiceRepository(database),
     val movements: StockMovementRepository = StockMovementRepository(database),
     val reports: ReportRepository = ReportRepository(database),
+    val auth: AuthRepository = AuthRepository(database),
 ) {
     val allMedicines: Flow<List<Medicine>> = medicines.allMedicines
     val allMovements: Flow<List<StockMovement>> = movements.allMovements
     val allInvoices: Flow<List<InvoiceWithItems>> = sales.allInvoices
+    val allUsers: Flow<List<UserSummary>> = auth.allUsers
+    val hasAdminAccount: Flow<Boolean> = auth.hasAdminAccount
+    val pharmacySettings: Flow<PharmacySettings> = auth.pharmacySettings
 
     fun observeMovementsForMedicine(medicineId: Long): Flow<List<StockMovement>> =
         movements.observeMovementsForMedicine(medicineId)
 
     suspend fun findByBarcode(rawBarcode: String): Medicine? = medicines.findByBarcode(rawBarcode)
-    suspend fun addMedicine(medicine: Medicine): RepoResult<Long> = medicines.addMedicine(medicine)
-    suspend fun updateMedicine(medicine: Medicine): RepoResult<Unit> = medicines.updateMedicine(medicine)
-    suspend fun restockMedicine(medicineId: Long, amountToAdd: Int, note: String = ""): RepoResult<Int> =
-        medicines.restockMedicine(medicineId, amountToAdd, note)
-    suspend fun adjustStock(medicineId: Long, newQuantity: Int, note: String = ""): RepoResult<Int> =
-        medicines.adjustStock(medicineId, newQuantity, note)
-    suspend fun deleteMedicine(medicine: Medicine): RepoResult<Unit> = medicines.deleteMedicine(medicine)
+
+    suspend fun addMedicine(
+        medicine: Medicine,
+        actor: UserSummary? = null,
+    ): RepoResult<Long> {
+        if (actor != null && !actor.hasPermission(Permission.MANAGE_INVENTORY)) {
+            return RepoResult.Error("ليس لديك صلاحية إضافة أصناف جديدة")
+        }
+        return medicines.addMedicine(medicine, actorName = actor?.displayName.orEmpty())
+    }
+
+    suspend fun updateMedicine(
+        medicine: Medicine,
+        actor: UserSummary? = null,
+    ): RepoResult<Unit> {
+        if (actor != null) {
+            if (!actor.hasPermission(Permission.MANAGE_INVENTORY)) {
+                return RepoResult.Error("ليس لديك صلاحية تعديل بيانات الأدوية")
+            }
+            val current = database.medicineDao().getMedicineById(medicine.id)
+            if (current != null &&
+                (current.costPrice != medicine.costPrice || current.salePrice != medicine.salePrice) &&
+                !actor.hasPermission(Permission.ADJUST_PRICES)
+            ) {
+                return RepoResult.Error("ليس لديك صلاحية تعديل الأسعار")
+            }
+        }
+        return medicines.updateMedicine(medicine, actorName = actor?.displayName.orEmpty())
+    }
+
+    suspend fun restockMedicine(
+        medicineId: Long,
+        amountToAdd: Int,
+        note: String = "",
+        actor: UserSummary? = null,
+    ): RepoResult<Int> {
+        if (actor != null && !actor.hasPermission(Permission.MANAGE_INVENTORY)) {
+            return RepoResult.Error("ليس لديك صلاحية توريد المخزون")
+        }
+        return medicines.restockMedicine(medicineId, amountToAdd, note, actorName = actor?.displayName.orEmpty())
+    }
+
+    suspend fun adjustStock(
+        medicineId: Long,
+        newQuantity: Int,
+        note: String = "",
+        actor: UserSummary? = null,
+    ): RepoResult<Int> {
+        if (actor != null && !actor.hasPermission(Permission.MANAGE_INVENTORY)) {
+            return RepoResult.Error("ليس لديك صلاحية تعديل الجرد")
+        }
+        return medicines.adjustStock(medicineId, newQuantity, note, actorName = actor?.displayName.orEmpty())
+    }
+
+    suspend fun deleteMedicine(
+        medicine: Medicine,
+        actor: UserSummary? = null,
+    ): RepoResult<Unit> {
+        if (actor != null && !actor.hasPermission(Permission.ADJUST_PRICES)) {
+            return RepoResult.Error("حذف الأصناف يتطلب صلاحية تعديل الأسعار والحذف")
+        }
+        return medicines.deleteMedicine(medicine)
+    }
 
     suspend fun sellSingleWithInvoice(
         medicineId: Long,
@@ -61,13 +126,20 @@ class PharmacyRepository(
         note: String = "بيع سريع",
         customerName: String = "",
         paymentMethod: PaymentMethod = PaymentMethod.CASH,
-    ): RepoResult<InvoiceWithItems> = sales.confirmSaleAndCreateInvoice(
-        items = listOf(DispenseRequestItem(medicineId, quantity)),
-        customerName = customerName,
-        paymentMethod = paymentMethod,
-        discountAmount = 0.0,
-        note = note,
-    )
+        actor: UserSummary? = null,
+    ): RepoResult<InvoiceWithItems> {
+        if (actor != null && !actor.hasPermission(Permission.SELL)) {
+            return RepoResult.Error("ليس لديك صلاحية تنفيذ البيع وإصدار الفواتير")
+        }
+        return sales.confirmSaleAndCreateInvoice(
+            items = listOf(DispenseRequestItem(medicineId, quantity)),
+            customerName = customerName,
+            paymentMethod = paymentMethod,
+            discountAmount = 0.0,
+            note = note,
+            actorName = actor?.displayName.orEmpty(),
+        )
+    }
 
     suspend fun confirmSaleAndCreateInvoice(
         items: List<DispenseRequestItem>,
@@ -77,24 +149,64 @@ class PharmacyRepository(
         taxRatePercent: Double = 0.0,
         note: String = "",
         allowExpiredSale: Boolean = true,
-    ): RepoResult<InvoiceWithItems> = sales.confirmSaleAndCreateInvoice(
-        items = items,
-        customerName = customerName,
-        paymentMethod = paymentMethod,
-        discountAmount = discountAmount,
-        taxRatePercent = taxRatePercent,
-        note = note,
-        allowExpiredSale = allowExpiredSale,
-    )
+        actor: UserSummary? = null,
+    ): RepoResult<InvoiceWithItems> {
+        if (actor != null && !actor.hasPermission(Permission.SELL)) {
+            return RepoResult.Error("ليس لديك صلاحية تنفيذ البيع وإصدار الفواتير")
+        }
+        return sales.confirmSaleAndCreateInvoice(
+            items = items,
+            customerName = customerName,
+            paymentMethod = paymentMethod,
+            discountAmount = discountAmount,
+            taxRatePercent = taxRatePercent,
+            note = note,
+            allowExpiredSale = allowExpiredSale,
+            actorName = actor?.displayName.orEmpty(),
+        )
+    }
 
-    suspend fun voidInvoice(invoiceId: Long, reason: String = ""): RepoResult<InvoiceWithItems> =
-        sales.voidInvoice(invoiceId, reason)
+    suspend fun voidInvoice(
+        invoiceId: Long,
+        reason: String = "",
+        actor: UserSummary? = null,
+    ): RepoResult<InvoiceWithItems> {
+        if (actor != null && !actor.hasPermission(Permission.VOID_INVOICES)) {
+            return RepoResult.Error("ليس لديك صلاحية إلغاء أو إرجاع الفواتير")
+        }
+        return sales.voidInvoice(invoiceId, reason, actorName = actor?.displayName.orEmpty())
+    }
 
-    suspend fun exportInventoryCsv(context: Context): RepoResult<File> = reports.exportInventoryCsv(context)
-    suspend fun exportSalesReportCsv(context: Context): RepoResult<File> = reports.exportSalesReportCsv(context)
-    suspend fun createBackupJsonString(): RepoResult<String> = reports.createBackupJsonString()
-    suspend fun restoreFromBackupJson(jsonText: String): RepoResult<BackupRestoreSummary> =
-        reports.restoreFromBackupJson(jsonText)
+    suspend fun exportInventoryCsv(context: Context, actor: UserSummary? = null): RepoResult<File> {
+        if (actor != null && !actor.hasPermission(Permission.EXPORT_BACKUP)) {
+            return RepoResult.Error("ليس لديك صلاحية تصدير تقارير المخزون")
+        }
+        return reports.exportInventoryCsv(context)
+    }
+
+    suspend fun exportSalesReportCsv(context: Context, actor: UserSummary? = null): RepoResult<File> {
+        if (actor != null && !actor.hasPermission(Permission.EXPORT_BACKUP)) {
+            return RepoResult.Error("ليس لديك صلاحية تصدير تقارير المبيعات")
+        }
+        return reports.exportSalesReportCsv(context)
+    }
+
+    suspend fun createBackupJsonString(actor: UserSummary? = null): RepoResult<String> {
+        if (actor != null && !actor.hasPermission(Permission.EXPORT_BACKUP)) {
+            return RepoResult.Error("ليس لديك صلاحية إنشاء نسخة احتياطية")
+        }
+        return reports.createBackupJsonString()
+    }
+
+    suspend fun restoreFromBackupJson(
+        jsonText: String,
+        actor: UserSummary? = null,
+    ): RepoResult<BackupRestoreSummary> {
+        if (actor != null && !actor.hasPermission(Permission.EXPORT_BACKUP)) {
+            return RepoResult.Error("ليس لديك صلاحية استعادة النسخ الاحتياطية")
+        }
+        return reports.restoreFromBackupJson(jsonText)
+    }
 
     suspend fun loadSamplePharmacyData(): RepoResult<Int> = withContext(Dispatchers.IO) {
         val medicineDao = database.medicineDao()

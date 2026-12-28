@@ -6,13 +6,16 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.example.data.dao.AuthDao
 import com.example.data.dao.InvoiceDao
 import com.example.data.dao.MedicineDao
 import com.example.data.dao.StockMovementDao
 import com.example.data.model.Invoice
 import com.example.data.model.InvoiceItem
 import com.example.data.model.Medicine
+import com.example.data.model.PharmacySettings
 import com.example.data.model.StockMovement
+import com.example.data.model.UserAccount
 
 @Database(
     entities = [
@@ -20,14 +23,17 @@ import com.example.data.model.StockMovement
         StockMovement::class,
         Invoice::class,
         InvoiceItem::class,
+        UserAccount::class,
+        PharmacySettings::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class PharmacyDatabase : RoomDatabase() {
     abstract fun medicineDao(): MedicineDao
     abstract fun stockMovementDao(): StockMovementDao
     abstract fun invoiceDao(): InvoiceDao
+    abstract fun authDao(): AuthDao
 
     companion object {
         @Volatile
@@ -97,6 +103,42 @@ abstract class PharmacyDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE invoices ADD COLUMN createdByName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE stock_movements ADD COLUMN createdByName TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `user_accounts` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `username` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `role` TEXT NOT NULL,
+                        `passwordHash` TEXT NOT NULL,
+                        `permissionsCsv` TEXT NOT NULL,
+                        `isActive` INTEGER NOT NULL,
+                        `failedAttempts` INTEGER NOT NULL,
+                        `lockedUntilMillis` INTEGER NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL,
+                        `lastLoginAtMillis` INTEGER
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_user_accounts_username` ON `user_accounts` (`username`)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pharmacy_settings` (
+                        `id` INTEGER NOT NULL,
+                        `pharmacyName` TEXT NOT NULL,
+                        `logoPath` TEXT NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         fun getInstance(context: Context): PharmacyDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -104,7 +146,7 @@ abstract class PharmacyDatabase : RoomDatabase() {
                     PharmacyDatabase::class.java,
                     "pharmacy_erp_offline.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

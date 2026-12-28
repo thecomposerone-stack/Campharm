@@ -78,6 +78,9 @@ fun MedicineDetailSheet(
     onRestock: (amount: Int, note: String) -> Unit,
     onSellWithInvoice: (amount: Int, note: String) -> Unit,
     onAdjust: (newQuantity: Int, note: String) -> Unit,
+    canSell: Boolean = true,
+    canManageInventory: Boolean = true,
+    canAdjustPrices: Boolean = true,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val movements by movementsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -304,52 +307,58 @@ fun MedicineDetailSheet(
             }
 
             // Quick ERP stock operations
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(
-                    onClick = {
-                        dialogQtyText = "1"
-                        dialogNote = ""
-                        activeDialog = StockDialogMode.SELL
-                    },
-                    enabled = medicine.quantity > 0,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("detail_dispense_button"),
+            if (canSell || canManageInventory) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(Icons.Rounded.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.size(4.dp))
-                    Text("بيع وفاتورة")
-                }
-                FilledTonalButton(
-                    onClick = {
-                        dialogQtyText = "10"
-                        dialogNote = ""
-                        activeDialog = StockDialogMode.RESTOCK
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("detail_restock_button"),
-                ) {
-                    Icon(Icons.Rounded.LocalShipping, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.size(4.dp))
-                    Text("توريد")
-                }
-                OutlinedButton(
-                    onClick = {
-                        dialogQtyText = medicine.quantity.toString()
-                        dialogNote = ""
-                        activeDialog = StockDialogMode.ADJUST
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("detail_adjust_button"),
-                ) {
-                    Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.size(4.dp))
-                    Text("جرد")
+                    if (canSell) {
+                        Button(
+                            onClick = {
+                                dialogQtyText = "1"
+                                dialogNote = ""
+                                activeDialog = StockDialogMode.SELL
+                            },
+                            enabled = medicine.quantity > 0,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("detail_dispense_button"),
+                        ) {
+                            Icon(Icons.Rounded.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text("بيع وفاتورة")
+                        }
+                    }
+                    if (canManageInventory) {
+                        FilledTonalButton(
+                            onClick = {
+                                dialogQtyText = "10"
+                                dialogNote = ""
+                                activeDialog = StockDialogMode.RESTOCK
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("detail_restock_button"),
+                        ) {
+                            Icon(Icons.Rounded.LocalShipping, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text("توريد")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                dialogQtyText = medicine.quantity.toString()
+                                dialogNote = ""
+                                activeDialog = StockDialogMode.ADJUST
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("detail_adjust_button"),
+                        ) {
+                            Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text("جرد")
+                        }
+                    }
                 }
             }
 
@@ -400,31 +409,37 @@ fun MedicineDetailSheet(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onEdit,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("detail_edit_button"),
+            if (canManageInventory || canAdjustPrices) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.size(6.dp))
-                    Text("تعديل البطاقة والأسعار")
-                }
-                OutlinedButton(
-                    onClick = { showDeleteConfirm = true },
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error,
-                    ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
-                    modifier = Modifier.testTag("detail_delete_button"),
-                ) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.size(4.dp))
-                    Text(stringResource(R.string.delete))
+                    if (canManageInventory) {
+                        OutlinedButton(
+                            onClick = onEdit,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("detail_edit_button"),
+                        ) {
+                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(if (canAdjustPrices) "تعديل البطاقة والأسعار" else "تعديل البيانات")
+                        }
+                    }
+                    if (canAdjustPrices) {
+                        OutlinedButton(
+                            onClick = { showDeleteConfirm = true },
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error,
+                            ),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                            modifier = Modifier.testTag("detail_delete_button"),
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text(stringResource(R.string.delete))
+                        }
+                    }
                 }
             }
 

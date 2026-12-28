@@ -38,6 +38,7 @@ class SalesInvoiceRepository(
         taxRatePercent: Double = 0.0,
         note: String = "",
         allowExpiredSale: Boolean = true,
+        actorName: String = "",
     ): RepoResult<InvoiceWithItems> = withContext(Dispatchers.IO) {
         if (items.isEmpty()) {
             return@withContext RepoResult.Error("سلة البيع فارغة")
@@ -96,6 +97,7 @@ class SalesInvoiceRepository(
                     totalProfit = calc.totalProfit,
                     note = cleanNote,
                     status = InvoiceStatus.COMPLETED.name,
+                    createdByName = actorName,
                     createdAtMillis = now,
                 )
                 val invoiceId = invoiceDao.insertInvoice(invoice)
@@ -136,6 +138,7 @@ class SalesInvoiceRepository(
                             totalValue = lineTotal,
                             invoiceNumber = candidateNumber,
                             note = "$cleanNote • $candidateNumber",
+                            createdByName = actorName,
                             timestampMillis = now,
                         ),
                     )
@@ -160,6 +163,7 @@ class SalesInvoiceRepository(
     suspend fun voidInvoice(
         invoiceId: Long,
         reason: String = "",
+        actorName: String = "",
     ): RepoResult<InvoiceWithItems> = withContext(Dispatchers.IO) {
         return@withContext try {
             val now = System.currentTimeMillis()
@@ -196,6 +200,7 @@ class SalesInvoiceRepository(
                                 totalValue = item.lineTotal,
                                 invoiceNumber = existing.invoice.invoiceNumber,
                                 note = "$cleanReason • ${existing.invoice.invoiceNumber}",
+                                createdByName = actorName,
                                 timestampMillis = now,
                             ),
                         )
@@ -214,6 +219,7 @@ class SalesInvoiceRepository(
                                 totalValue = item.lineTotal,
                                 invoiceNumber = existing.invoice.invoiceNumber,
                                 note = "$cleanReason (صنف محذوف مسبقاً)",
+                                createdByName = actorName,
                                 timestampMillis = now,
                             ),
                         )

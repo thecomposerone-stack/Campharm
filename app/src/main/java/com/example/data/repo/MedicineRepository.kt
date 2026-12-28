@@ -25,7 +25,10 @@ class MedicineRepository(
         return medicineDao.getMedicineByBarcode(normalized)
     }
 
-    suspend fun addMedicine(medicine: Medicine): RepoResult<Long> = withContext(Dispatchers.IO) {
+    suspend fun addMedicine(
+        medicine: Medicine,
+        actorName: String = "",
+    ): RepoResult<Long> = withContext(Dispatchers.IO) {
         val cleanName = medicine.name.trim()
         val cleanBarcode = medicine.barcode.trim()
         if (cleanName.isEmpty()) {
@@ -76,6 +79,7 @@ class MedicineRepository(
                                 append(medicine.batchNumber)
                             }
                         },
+                        createdByName = actorName,
                         timestampMillis = now,
                     ),
                 )
@@ -87,7 +91,10 @@ class MedicineRepository(
         }
     }
 
-    suspend fun updateMedicine(medicine: Medicine): RepoResult<Unit> = withContext(Dispatchers.IO) {
+    suspend fun updateMedicine(
+        medicine: Medicine,
+        actorName: String = "",
+    ): RepoResult<Unit> = withContext(Dispatchers.IO) {
         val cleanName = medicine.name.trim()
         val cleanBarcode = medicine.barcode.trim()
         if (cleanName.isEmpty() || cleanBarcode.isEmpty()) {
@@ -128,6 +135,7 @@ class MedicineRepository(
                             unitPrice = updated.costPrice,
                             totalValue = updated.costPrice * delta,
                             note = "تعديل كمية من بطاقة الدواء (${updated.warehouseSection})",
+                            createdByName = actorName,
                             timestampMillis = now,
                         ),
                     )
@@ -147,6 +155,7 @@ class MedicineRepository(
                             unitPrice = updated.salePrice,
                             totalValue = 0.0,
                             note = "تكلفة: ${current.costPrice}←${updated.costPrice} | بيع: ${current.salePrice}←${updated.salePrice}",
+                            createdByName = actorName,
                             timestampMillis = now + 1,
                         ),
                     )
@@ -162,6 +171,7 @@ class MedicineRepository(
         medicineId: Long,
         amountToAdd: Int,
         note: String = "",
+        actorName: String = "",
     ): RepoResult<Int> = withContext(Dispatchers.IO) {
         if (amountToAdd <= 0) {
             return@withContext RepoResult.Error("يرجى إدخال كمية توريد أكبر من صفر")
@@ -185,6 +195,7 @@ class MedicineRepository(
                         unitPrice = current.costPrice,
                         totalValue = current.costPrice * amountToAdd,
                         note = note.trim().ifEmpty { "توريد إلى ${current.warehouseSection}" },
+                        createdByName = actorName,
                         timestampMillis = now,
                     ),
                 )
@@ -200,6 +211,7 @@ class MedicineRepository(
         medicineId: Long,
         newQuantity: Int,
         note: String = "",
+        actorName: String = "",
     ): RepoResult<Int> = withContext(Dispatchers.IO) {
         if (newQuantity < 0) {
             return@withContext RepoResult.Error("الكمية الجديدة لا يمكن أن تكون سالبة")
@@ -224,6 +236,7 @@ class MedicineRepository(
                             unitPrice = current.costPrice,
                             totalValue = current.costPrice * delta,
                             note = note.trim().ifEmpty { "تسوية جرد • ${current.warehouseSection}" },
+                            createdByName = actorName,
                             timestampMillis = now,
                         ),
                     )
