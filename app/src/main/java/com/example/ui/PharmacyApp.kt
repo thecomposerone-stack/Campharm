@@ -1,0 +1,653 @@
+package com.example.ui
+
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.Summarize
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Summarize
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.R
+import com.example.data.model.Medicine
+import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.DispenseScreen
+import com.example.ui.screens.InventoryScreen
+import com.example.ui.screens.InvoiceReceiptSheet
+import com.example.ui.screens.LogsAlertsScreen
+import com.example.ui.screens.MedicineDetailSheet
+import com.example.ui.screens.MedicineFormSheet
+import com.example.ui.screens.ScannerScreen
+import com.example.ui.state.InventoryFilter
+import com.example.ui.state.ScannerMode
+import com.example.ui.theme.semanticColors
+
+private object Routes {
+    const val DASHBOARD = "dashboard"
+    const val INVENTORY = "inventory"
+    const val SCANNER = "scanner"
+    const val DISPENSE = "dispense"
+    const val REPORTS = "reports"
+}
+
+private data class NavItem(
+    val route: String,
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String,
+)
+
+private val startNavItems = listOf(
+    NavItem(Routes.DASHBOARD, R.string.nav_home, Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
+    NavItem(Routes.INVENTORY, R.string.nav_inventory, Icons.Rounded.Inventory2, Icons.Outlined.Inventory2, "nav_inventory"),
+)
+
+private val endNavItems = listOf(
+    NavItem(Routes.DISPENSE, R.string.nav_dispense, Icons.Rounded.ReceiptLong, Icons.Outlined.ReceiptLong, "nav_dispense"),
+    NavItem(Routes.REPORTS, R.string.nav_logs, Icons.Rounded.Summarize, Icons.Outlined.Summarize, "nav_logs"),
+)
+
+private val allTabItems = startNavItems + endNavItems
+
+@Composable
+fun PharmacyApp(viewModel: PharmacyViewModel) {
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        val context = LocalContext.current
+        val haptic = LocalHapticFeedback.current
+        val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+        val navController = rememberNavController()
+        val backStackEntry by navController.currentBackStackEntryAsState()
+        val currentRoute = backStackEntry?.destination?.route ?: Routes.DASHBOARD
+
+        val snackbarHostState = remember { SnackbarHostState() }
+
+        var showFormSheet by remember { mutableStateOf(false) }
+        var editingMedicine by remember { mutableStateOf<Medicine?>(null) }
+        var prefilledBarcode by remember { mutableStateOf("") }
+        var detailMedicineId by remember { mutableStateOf<Long?>(null) }
+        var reportsInitialTab by remember { mutableIntStateOf(0) }
+        var pendingBackupJson by remember { mutableStateOf<String?>(null) }
+
+        val createBackupLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.CreateDocument("application/json"),
+        ) { uri ->
+            val content = pendingBackupJson
+            pendingBackupJson = null
+            if (uri != null && content != null) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(content.toByteArray(Charsets.UTF_8))
+                    }
+                }
+            }
+        }
+
+        val openBackupLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument(),
+        ) { uri ->
+            if (uri != null) {
+                val text = runCatching {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                }.getOrNull()
+                if (!text.isNullOrBlank()) {
+                    viewModel.restoreBackupFromJson(text)
+                }
+            }
+        }
+
+        fun navigateTopLevel(route: String) {
+            navController.navigate(route) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+
+        LaunchedEffect(viewModel) {
+            viewModel.events.collect { event ->
+                when (event) {
+                    is PharmacyUiEvent.ShowMessage -> {
+                        snackbarHostState.showSnackbar(event.message)
+                    }
+                    is PharmacyUiEvent.InvoiceCompletedHaptic -> {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }
+                    is PharmacyUiEvent.OpenAddMedicineWithBarcode -> {
+                        editingMedicine = null
+                        prefilledBarcode = event.barcode
+                        showFormSheet = true
+                    }
+                    is PharmacyUiEvent.ShareCsvFile -> {
+                        val uri = FileProvider.getUriForFile(
+                            context,
+                            "${context.packageName}.fileprovider",
+                            event.file,
+                        )
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/csv"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            putExtra(Intent.EXTRA_SUBJECT, event.title)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, event.title))
+                    }
+                    is PharmacyUiEvent.ShareInvoiceText -> {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "فاتورة ${event.invoiceNumber}")
+                            putExtra(Intent.EXTRA_TEXT, event.text)
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, "مشاركة الفاتورة ${event.invoiceNumber}"))
+                    }
+                    is PharmacyUiEvent.SaveBackupJson -> {
+                        pendingBackupJson = event.jsonContent
+                        createBackupLauncher.launch(event.suggestedName)
+                    }
+                }
+            }
+        }
+
+        if (showFormSheet) {
+            MedicineFormSheet(
+                existingMedicine = editingMedicine,
+                prefilledBarcode = prefilledBarcode,
+                currencySymbol = uiState.currencySymbol,
+                onDismiss = {
+                    showFormSheet = false
+                    editingMedicine = null
+                    prefilledBarcode = ""
+                },
+                onSave = { med ->
+                    if (editingMedicine == null) {
+                        viewModel.addMedicine(med) {
+                            showFormSheet = false
+                            prefilledBarcode = ""
+                        }
+                    } else {
+                        viewModel.updateMedicine(med) {
+                            showFormSheet = false
+                            editingMedicine = null
+                        }
+                    }
+                },
+            )
+        }
+
+        val activeDetailMedicine = remember(detailMedicineId, uiState.allMedicines) {
+            detailMedicineId?.let { id -> uiState.allMedicines.firstOrNull { it.id == id } }
+        }
+        if (activeDetailMedicine != null) {
+            MedicineDetailSheet(
+                medicine = activeDetailMedicine,
+                currencySymbol = uiState.currencySymbol,
+                movementsFlow = remember(activeDetailMedicine.id) {
+                    viewModel.observeMovementsForMedicine(activeDetailMedicine.id)
+                },
+                onDismiss = { detailMedicineId = null },
+                onEdit = {
+                    editingMedicine = activeDetailMedicine
+                    prefilledBarcode = ""
+                    detailMedicineId = null
+                    showFormSheet = true
+                },
+                onDelete = {
+                    viewModel.deleteMedicine(activeDetailMedicine) {
+                        detailMedicineId = null
+                    }
+                },
+                onRestock = { qty, note ->
+                    viewModel.restockMedicine(activeDetailMedicine.id, qty, note)
+                },
+                onSellWithInvoice = { qty, note ->
+                    detailMedicineId = null
+                    viewModel.sellSingleWithInvoice(activeDetailMedicine.id, qty, note)
+                },
+                onAdjust = { newQty, note ->
+                    viewModel.adjustStock(activeDetailMedicine.id, newQty, note)
+                },
+            )
+        }
+
+        uiState.generatedInvoice?.let { invWithItems ->
+            InvoiceReceiptSheet(
+                invoiceWithItems = invWithItems,
+                currency = uiState.currencySymbol,
+                onDismiss = { viewModel.dismissGeneratedInvoice() },
+                onShare = { viewModel.shareInvoice(invWithItems) },
+                onVoidInvoice = { reason -> viewModel.voidInvoice(invWithItems.invoice.id, reason) },
+            )
+        }
+
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 600.dp
+
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets.safeDrawing,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                bottomBar = {
+                    if (!useRail) {
+                        CalmBottomNavigationBar(
+                            currentRoute = currentRoute,
+                            cartUnits = uiState.cartTotalUnits,
+                            alertsCount = uiState.metrics.totalAlertsCount,
+                            onSelectRoute = ::navigateTopLevel,
+                            onOpenScanner = {
+                                viewModel.onScannerModeChanged(ScannerMode.CHECK)
+                                navigateTopLevel(Routes.SCANNER)
+                            },
+                        )
+                    }
+                },
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                ) {
+                    if (useRail) {
+                        NavigationRail(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            header = {
+                                FloatingActionButton(
+                                    onClick = {
+                                        viewModel.onScannerModeChanged(ScannerMode.CHECK)
+                                        navigateTopLevel(Routes.SCANNER)
+                                    },
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp),
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .padding(top = 8.dp, bottom = 12.dp)
+                                        .testTag("nav_scan_rail"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.QrCodeScanner,
+                                        contentDescription = stringResource(R.string.cd_scan_barcode),
+                                    )
+                                }
+                            },
+                        ) {
+                            allTabItems.forEach { item ->
+                                val selected = currentRoute == item.route
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { navigateTopLevel(item.route) },
+                                    icon = {
+                                        NavIconWithBadge(
+                                            item = item,
+                                            selected = selected,
+                                            cartUnits = uiState.cartTotalUnits,
+                                            alertsCount = uiState.metrics.totalAlertsCount,
+                                        )
+                                    },
+                                    label = { Text(stringResource(item.labelRes), maxLines = 1) },
+                                    modifier = Modifier.testTag("${item.testTag}_rail"),
+                                )
+                            }
+                        }
+                    }
+
+                    NavHost(
+                        navController = navController,
+                        startDestination = Routes.DASHBOARD,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        composable(Routes.DASHBOARD) {
+                            DashboardScreen(
+                                uiState = uiState,
+                                onCurrencyChanged = { viewModel.onCurrencyChanged(it) },
+                                onSearchSubmit = { query ->
+                                    viewModel.onSearchQueryChanged(query)
+                                    navigateTopLevel(Routes.INVENTORY)
+                                },
+                                onOpenScanner = { mode ->
+                                    viewModel.onScannerModeChanged(mode)
+                                    navigateTopLevel(Routes.SCANNER)
+                                },
+                                onOpenAddMedicine = {
+                                    editingMedicine = null
+                                    prefilledBarcode = ""
+                                    showFormSheet = true
+                                },
+                                onOpenInventoryWithFilter = { filter: InventoryFilter ->
+                                    viewModel.onFilterSelected(filter)
+                                    navigateTopLevel(Routes.INVENTORY)
+                                },
+                                onOpenReports = { tab ->
+                                    reportsInitialTab = tab
+                                    navigateTopLevel(Routes.REPORTS)
+                                },
+                                onMedicineClick = { med -> detailMedicineId = med.id },
+                                onInvoiceClick = { inv -> viewModel.openInvoiceViewer(inv) },
+                                onLoadDemoData = { viewModel.loadDemoData() },
+                            )
+                        }
+
+                        composable(Routes.INVENTORY) {
+                            InventoryScreen(
+                                uiState = uiState,
+                                onSearchChanged = { viewModel.onSearchQueryChanged(it) },
+                                onFilterSelected = { viewModel.onFilterSelected(it) },
+                                onSortSelected = { viewModel.onSortSelected(it) },
+                                onMedicineClick = { med -> detailMedicineId = med.id },
+                                onAddMedicineClick = {
+                                    editingMedicine = null
+                                    prefilledBarcode = ""
+                                    showFormSheet = true
+                                },
+                                onScanBarcodeClick = {
+                                    viewModel.onScannerModeChanged(ScannerMode.CHECK)
+                                    navigateTopLevel(Routes.SCANNER)
+                                },
+                                onLoadDemoData = { viewModel.loadDemoData() },
+                            )
+                        }
+
+                        composable(Routes.SCANNER) {
+                            ScannerScreen(
+                                uiState = uiState,
+                                onModeChanged = { viewModel.onScannerModeChanged(it) },
+                                onBarcodeDetected = { viewModel.onBarcodeScanned(it) },
+                                onDismissResult = { viewModel.dismissScannerResult() },
+                                onQuickDispenseOne = { med ->
+                                    viewModel.dismissScannerResult()
+                                    viewModel.sellSingleWithInvoice(med.id, 1, "بيع عبر الماسح")
+                                },
+                                onQuickRestock = { med, qty -> viewModel.restockMedicine(med.id, qty, "توريد عبر الماسح") },
+                                onAddNewWithBarcode = { barcode ->
+                                    editingMedicine = null
+                                    prefilledBarcode = barcode
+                                    showFormSheet = true
+                                },
+                                onOpenMedicineDetail = { med -> detailMedicineId = med.id },
+                                onGoToDispenseCart = { navigateTopLevel(Routes.DISPENSE) },
+                            )
+                        }
+
+                        composable(Routes.DISPENSE) {
+                            DispenseScreen(
+                                uiState = uiState,
+                                onOpenScannerForDispense = {
+                                    viewModel.onScannerModeChanged(ScannerMode.DISPENSE)
+                                    navigateTopLevel(Routes.SCANNER)
+                                },
+                                onAddMedicineToCart = { viewModel.addToDispenseCart(it) },
+                                onUpdateCartQuantity = { med, qty -> viewModel.updateCartItemQuantity(med, qty) },
+                                onClearCart = { viewModel.clearDispenseCart() },
+                                onCustomerNameChanged = { viewModel.onCustomerNameChanged(it) },
+                                onPaymentMethodSelected = { viewModel.onPaymentMethodSelected(it) },
+                                onDiscountChanged = { viewModel.onDiscountChanged(it) },
+                                onNoteChanged = { viewModel.onDispenseNoteChanged(it) },
+                                onConfirmSale = { viewModel.confirmSaleAndCreateInvoice() },
+                            )
+                        }
+
+                        composable(Routes.REPORTS) {
+                            LogsAlertsScreen(
+                                uiState = uiState,
+                                initialTab = reportsInitialTab,
+                                onMovementFilterSelected = { viewModel.onMovementFilterSelected(it) },
+                                onInvoiceSearchChanged = { viewModel.onInvoiceSearchQueryChanged(it) },
+                                onInvoiceClick = { inv -> viewModel.openInvoiceViewer(inv) },
+                                onMedicineClick = { med -> detailMedicineId = med.id },
+                                onExportInventoryCsv = { viewModel.exportInventoryCsv(context) },
+                                onExportSalesCsv = { viewModel.exportSalesCsv(context) },
+                                onBackupExport = { viewModel.prepareBackupExport() },
+                                onBackupRestore = { openBackupLauncher.launch(arrayOf("application/json", "text/*")) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Clean 4-tab bottom bar with a prominent circular center barcode scanner button.
+ * Respects WindowInsets.navigationBars explicitly for edge-to-edge gesture/3-button nav safety.
+ */
+@Composable
+private fun CalmBottomNavigationBar(
+    currentRoute: String,
+    cartUnits: Int,
+    alertsCount: Int,
+    onSelectRoute: (String) -> Unit,
+    onOpenScanner: () -> Unit,
+) {
+    val semantic = MaterialTheme.semanticColors
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.navigationBars),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            shadowElevation = 0.dp,
+            tonalElevation = 0.dp,
+        ) {
+            Column {
+                HorizontalDivider(thickness = 1.dp, color = semantic.border)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(66.dp)
+                        .padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceAround,
+                ) {
+                    startNavItems.forEach { item ->
+                        CalmNavTabItem(
+                            item = item,
+                            selected = currentRoute == item.route,
+                            cartUnits = cartUnits,
+                            alertsCount = alertsCount,
+                            onClick = { onSelectRoute(item.route) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    // Spacer slot for prominent center circular scanner button
+                    Box(modifier = Modifier.size(68.dp))
+
+                    endNavItems.forEach { item ->
+                        CalmNavTabItem(
+                            item = item,
+                            selected = currentRoute == item.route,
+                            cartUnits = cartUnits,
+                            alertsCount = alertsCount,
+                            onClick = { onSelectRoute(item.route) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Prominent 1-tap circular scanner button
+        Surface(
+            onClick = onOpenScanner,
+            shape = CircleShape,
+            color = if (currentRoute == Routes.SCANNER) {
+                MaterialTheme.colorScheme.secondary
+            } else {
+                MaterialTheme.colorScheme.primary
+            },
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            border = BorderStroke(3.dp, MaterialTheme.colorScheme.surfaceContainerLowest),
+            shadowElevation = 4.dp,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .offset(y = (-12).dp)
+                .size(58.dp)
+                .testTag("nav_scan"),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.QrCodeScanner,
+                    contentDescription = stringResource(R.string.cd_scan_barcode),
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalmNavTabItem(
+    item: NavItem,
+    selected: Boolean,
+    cartUnits: Int,
+    alertsCount: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Column(
+        modifier = modifier
+            .height(58.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .testTag(item.testTag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        NavIconWithBadge(
+            item = item,
+            selected = selected,
+            cartUnits = cartUnits,
+            alertsCount = alertsCount,
+            tint = contentColor,
+        )
+        Text(
+            text = stringResource(item.labelRes),
+            style = MaterialTheme.typography.labelSmall,
+            color = contentColor,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun NavIconWithBadge(
+    item: NavItem,
+    selected: Boolean,
+    cartUnits: Int,
+    alertsCount: Int,
+    tint: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified,
+) {
+    val semantic = MaterialTheme.semanticColors
+    val icon = if (selected) item.selectedIcon else item.unselectedIcon
+    val badgeCount = when (item.route) {
+        Routes.DISPENSE -> cartUnits
+        Routes.REPORTS -> alertsCount
+        else -> 0
+    }
+    if (badgeCount > 0) {
+        BadgedBox(
+            badge = {
+                Badge(
+                    containerColor = if (item.route == Routes.REPORTS) {
+                        semantic.warning
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                    contentColor = androidx.compose.ui.graphics.Color.White,
+                ) {
+                    Text(if (badgeCount > 99) "99+" else "$badgeCount")
+                }
+            },
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = stringResource(item.labelRes),
+                tint = tint,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    } else {
+        Icon(
+            imageVector = icon,
+            contentDescription = stringResource(item.labelRes),
+            tint = tint,
+            modifier = Modifier.size(22.dp),
+        )
+    }
+}

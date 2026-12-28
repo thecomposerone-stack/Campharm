@@ -1,0 +1,72 @@
+<resources>
+    <string name="app_name">صيدليتي</string>
+    <string name="offline_badge">يعمل محلياً بدون إنترنت</string>
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_dispense">الصرف</string>
+    <string name="nav_scan">الماسح</string>
+    <string name="nav_inventory">المخزون</string>
+    <string name="nav_logs">السجلات</string>
+
+    <string name="dashboard_title">إدارة الصيدلية</string>
+    <string name="dashboard_subtitle">نظام ERP محلي بدون دفع مالي</string>
+    <string name="kpi_total_items">الأصناف</string>
+    <string name="kpi_total_units">إجمالي الوحدات</string>
+    <string name="kpi_low_stock">مخزون منخفض</string>
+    <string name="kpi_expiring">قريب الانتهاء</string>
+
+    <string name="quick_actions">إجراءات سريعة</string>
+    <string name="action_scan_dispense">مسح للصرف</string>
+    <string name="action_add_medicine">إضافة دواء</string>
+    <string name="action_check_barcode">فحص باركود</string>
+    <string name="action_export_csv">تصدير جرد</string>
+
+    <string name="alerts_section_title">تنبيهات المخزون والصلاحية</string>
+    <string name="recent_movements_title">آخر الحركات المخزنية</string>
+    <string name="view_all">عرض الكل</string>
+    <string name="load_demo_data">تحميل بيانات تجريبية</string>
+    <string name="empty_dashboard_title">ابدأ ببناء مخزون صيدليتك</string>
+    <string name="empty_dashboard_desc">أضف الأدوية يدوياً أو باستخدام كاميرا الجوال لقراءة الباركود محلياً بدون إنترنت.</string>
+
+    <string name="inventory_title">المخزون</string>
+    <string name="search_hint">بحث بالاسم، المادة الفعالة، الباركود أو الرف…</string>
+    <string name="filter_all">الكل</string>
+    <string name="filter_in_stock">متوفر</string>
+    <string name="filter_low_stock">منخفض</string>
+    <string name="filter_out_of_stock">نفد</string>
+    <string name="filter_expiring_soon">قريب الانتهاء</string>
+    <string name="filter_expired">منتهي</string>
+
+    <string name="dispense_title">صرف وبيع الأدوية</string>
+    <string name="dispense_subtitle">خصم مباشر من المخزون بدون عمليات دفع مالية</string>
+    <string name="dispense_cart_empty_title">سلة الصرف فارغة</string>
+    <string name="dispense_cart_empty_desc">امسح باركود الدواء بالكاميرا أو ابحث عنه لإضافته إلى قائمة الصرف.</string>
+    <string name="confirm_dispense">تأكيد الصرف والخصم</string>
+    <string name="dispense_note_hint">رقم الوصفة أو ملاحظة (اختياري)</string>
+
+    <string name="scanner_title">قارئ الباركود</string>
+    <string name="scanner_mode_check">تفقد المخزون</string>
+    <string name="scanner_mode_dispense">صرف مباشر</string>
+    <string name="scanner_mode_add">إضافة / توريد</string>
+    <string name="scanner_manual_entry">إدخال يدوي</string>
+    <string name="scanner_permission_title">إذن الكاميرا مطلوب</string>
+    <string name="scanner_permission_desc">نستخدم كاميرا الجوال فقط لقراءة الباركود محلياً دون اتصال بالإنترنت أو أي قارئ خارجي.</string>
+    <string name="scanner_grant_permission">منح إذن الكاميرا</string>
+    <string name="scanner_open_settings">فتح الإعدادات</string>
+    <string name="scanner_hint">وجّه الكاميرا نحو باركود العبوة داخل الإطار</string>
+
+    <string name="logs_title">السجل والتنبيهات</string>
+    <string name="tab_movements">حركات المخزون</string>
+    <string name="tab_alerts">التنبيهات</string>
+
+    <string name="add_medicine_title">إضافة دواء جديد</string>
+    <string name="edit_medicine_title">تعديل بيانات الدواء</string>
+    <string name="save">حفظ</string>
+    <string name="cancel">إلغاء</string>
+    <string name="delete">حذف</string>
+    <string name="confirm">تأكيد</string>
+    <string name="cd_scan_barcode">مسح الباركود بالكاميرا</string>
+    <string name="cd_toggle_flash">تشغيل أو إطفاء الفلاش</string>
+    <string name="cd_hero_banner">صورة تعريفية لنظام إدارة الصيدلية</string>
+    <string name="cd_empty_illustration">رسم توضيحي لصناديق الأدوية والباركود</string>
+    <string name="cd_back">رجوع</string>
+</resources>

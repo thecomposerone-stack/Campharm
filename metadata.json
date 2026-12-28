@@ -1,0 +1,6 @@
+{
+  "name": "صيدليتي",
+  "description": "نظام ERP محلي لإدارة الصيدليات مع قارئ باركود بالكاميرا، لوحة تحكم وإحصاء، بطاقة الدواء والأسعار، فواتير المبيعات، الجرد والمستودع والتقارير بدون إنترنت",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
