@@ -52,6 +52,8 @@ import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalGetImage::class)
 @Composable
@@ -102,16 +104,31 @@ fun BarcodeScannerView(
     }
 
     LaunchedEffect(torchEnabled, camera) {
-        if (camera?.cameraInfo?.hasFlashUnit() == true) {
-            camera?.cameraControl?.enableTorch(torchEnabled)
+        runCatching {
+            if (camera?.cameraInfo?.hasFlashUnit() == true) {
+                camera?.cameraControl?.enableTorch(torchEnabled)
+            }
         }
     }
 
     DisposableEffect(lifecycleOwner) {
+        val isDisposed = AtomicBoolean(false)
+        val inFlightFrames = AtomicInteger(0)
+        val scannerClosed = AtomicBoolean(false)
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
+
+        fun closeScannerIfSafe() {
+            if (isDisposed.get() && inFlightFrames.get() == 0 && scannerClosed.compareAndSet(false, true)) {
+                runCatching { barcodeScanner.close() }
+                runCatching { analyzerExecutor.shutdown() }
+            }
+        }
+
         val listener = Runnable {
+            if (isDisposed.get()) return@Runnable
             try {
                 val cameraProvider = cameraProviderFuture.get()
+                if (isDisposed.get()) return@Runnable
                 val preview = Preview.Builder().build().also {
                     it.surfaceProvider = previewView.surfaceProvider
                 }
@@ -120,47 +137,76 @@ fun BarcodeScannerView(
                     .build()
 
                 imageAnalysis.setAnalyzer(analyzerExecutor) { imageProxy ->
+                    if (isDisposed.get()) {
+                        imageProxy.close()
+                        return@setAnalyzer
+                    }
                     val mediaImage = imageProxy.image
                     if (mediaImage != null && !pausedState.value) {
-                        val inputImage = InputImage.fromMediaImage(
-                            mediaImage,
-                            imageProxy.imageInfo.rotationDegrees,
-                        )
-                        barcodeScanner.process(inputImage)
-                            .addOnSuccessListener { barcodes ->
-                                val now = System.currentTimeMillis()
-                                val value = barcodes.firstNotNullOfOrNull { it.rawValue?.trim() }
-                                if (value.isNullOrEmpty()) {
-                                    // Allow re-scanning the same barcode only after it leaves the viewfinder briefly.
-                                    if (heldBarcode != null && (now - lastBarcodeSeenTime) >= 1200L) {
-                                        heldBarcode = null
-                                    }
-                                } else if (!pausedState.value) {
-                                    if (value == heldBarcode) {
-                                        lastBarcodeSeenTime = now
-                                    } else {
-                                        heldBarcode = value
-                                        lastBarcodeSeenTime = now
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onDetectedState.value(value)
+                        inFlightFrames.incrementAndGet()
+                        try {
+                            val inputImage = InputImage.fromMediaImage(
+                                mediaImage,
+                                imageProxy.imageInfo.rotationDegrees,
+                            )
+                            barcodeScanner.process(inputImage)
+                                .addOnSuccessListener { barcodes ->
+                                    if (isDisposed.get()) return@addOnSuccessListener
+                                    val now = System.currentTimeMillis()
+                                    val value = barcodes.firstNotNullOfOrNull { it.rawValue?.trim() }
+                                    if (value.isNullOrEmpty()) {
+                                        // Allow re-scanning the same barcode only after it leaves the viewfinder briefly.
+                                        if (heldBarcode != null && (now - lastBarcodeSeenTime) >= 1200L) {
+                                            heldBarcode = null
+                                        }
+                                    } else if (!pausedState.value) {
+                                        if (value == heldBarcode) {
+                                            lastBarcodeSeenTime = now
+                                        } else {
+                                            heldBarcode = value
+                                            lastBarcodeSeenTime = now
+                                            runCatching {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            }
+                                            onDetectedState.value(value)
+                                        }
                                     }
                                 }
-                            }
-                            .addOnFailureListener { e ->
-                                Log.w("BarcodeScannerView", "Offline scan failed", e)
-                            }
-                            .addOnCompleteListener {
-                                imageProxy.close()
-                            }
+                                .addOnFailureListener { e ->
+                                    Log.w("BarcodeScannerView", "Offline scan failed", e)
+                                }
+                                .addOnCompleteListener {
+                                    imageProxy.close()
+                                    inFlightFrames.decrementAndGet()
+                                    closeScannerIfSafe()
+                                }
+                        } catch (e: Exception) {
+                            Log.w("BarcodeScannerView", "Image analysis failed", e)
+                            imageProxy.close()
+                            inFlightFrames.decrementAndGet()
+                            closeScannerIfSafe()
+                        }
                     } else {
                         imageProxy.close()
                     }
                 }
 
+                val selector = when {
+                    runCatching { cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) }.getOrDefault(true) ->
+                        CameraSelector.DEFAULT_BACK_CAMERA
+                    runCatching { cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) }.getOrDefault(false) ->
+                        CameraSelector.DEFAULT_FRONT_CAMERA
+                    else -> null
+                }
+                if (selector == null || isDisposed.get()) {
+                    Log.w("BarcodeScannerView", "No available camera on device")
+                    return@Runnable
+                }
+
                 cameraProvider.unbindAll()
                 camera = cameraProvider.bindToLifecycle(
                     lifecycleOwner,
-                    CameraSelector.DEFAULT_BACK_CAMERA,
+                    selector,
                     preview,
                     imageAnalysis,
                 )
@@ -171,14 +217,14 @@ fun BarcodeScannerView(
         cameraProviderFuture.addListener(listener, ContextCompat.getMainExecutor(context))
 
         onDispose {
-            try {
-                val provider = cameraProviderFuture.get()
-                provider.unbindAll()
-            } catch (_: Exception) {
-                // Ignore if cameraProvider wasn't initialized yet
+            isDisposed.set(true)
+            camera = null
+            if (cameraProviderFuture.isDone) {
+                runCatching {
+                    cameraProviderFuture.get().unbindAll()
+                }
             }
-            barcodeScanner.close()
-            analyzerExecutor.shutdown()
+            closeScannerIfSafe()
         }
     }
 

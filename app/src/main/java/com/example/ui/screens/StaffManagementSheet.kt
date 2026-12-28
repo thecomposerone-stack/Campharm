@@ -236,9 +236,11 @@ fun StaffManagementSheet(
                             sizeDp = 56,
                             clickable = true,
                             onClick = {
-                                logoPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                )
+                                runCatching {
+                                    logoPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                    )
+                                }
                             },
                         )
                         Column(
@@ -260,9 +262,11 @@ fun StaffManagementSheet(
                     ) {
                         OutlinedButton(
                             onClick = {
-                                logoPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                )
+                                runCatching {
+                                    logoPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                    )
+                                }
                             },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f),

@@ -212,4 +212,91 @@ class PharmacyDatabaseMigrationTest {
             roomDb.close()
         }
     }
+
+    @Test
+    fun `upgrade from installed v1 database through v2 and v3 to v4 succeeds without schema crash`() = runBlocking {
+        val v1DbName = "migration_v1_to_v4_test.db"
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.deleteDatabase(v1DbName)
+        val dbFile = context.getDatabasePath(v1DbName)
+        dbFile.parentFile?.mkdirs()
+
+        val sqlite = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        sqlite.execSQL(
+            """
+            CREATE TABLE `medicines` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `name` TEXT NOT NULL,
+                `scientificName` TEXT NOT NULL,
+                `barcode` TEXT NOT NULL,
+                `category` TEXT NOT NULL,
+                `dosageForm` TEXT NOT NULL,
+                `manufacturer` TEXT NOT NULL,
+                `supplier` TEXT NOT NULL,
+                `quantity` INTEGER NOT NULL,
+                `minThreshold` INTEGER NOT NULL,
+                `unitLabel` TEXT NOT NULL,
+                `shelfLocation` TEXT NOT NULL,
+                `batchNumber` TEXT NOT NULL,
+                `expiryDateMillis` INTEGER,
+                `notes` TEXT NOT NULL,
+                `createdAtMillis` INTEGER NOT NULL,
+                `updatedAtMillis` INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        sqlite.execSQL("CREATE UNIQUE INDEX `index_medicines_barcode` ON `medicines` (`barcode`)")
+        sqlite.execSQL("CREATE INDEX `index_medicines_name` ON `medicines` (`name`)")
+        sqlite.execSQL("CREATE INDEX `index_medicines_expiryDateMillis` ON `medicines` (`expiryDateMillis`)")
+        sqlite.execSQL(
+            """
+            CREATE TABLE `stock_movements` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `medicineId` INTEGER NOT NULL,
+                `medicineName` TEXT NOT NULL,
+                `barcode` TEXT NOT NULL,
+                `type` TEXT NOT NULL,
+                `quantityDelta` INTEGER NOT NULL,
+                `quantityBefore` INTEGER NOT NULL,
+                `quantityAfter` INTEGER NOT NULL,
+                `note` TEXT NOT NULL,
+                `timestampMillis` INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        sqlite.execSQL("CREATE INDEX `index_stock_movements_medicineId` ON `stock_movements` (`medicineId`)")
+        sqlite.execSQL("CREATE INDEX `index_stock_movements_timestampMillis` ON `stock_movements` (`timestampMillis`)")
+        sqlite.execSQL(
+            """
+            INSERT INTO `medicines` VALUES (
+                1, 'أموكسيسيلين', 'Amoxicillin', '6281001099', 'مضادات', 'كبسولات',
+                'الحكمة', 'مورد', 12, 5, 'علبة', 'B-02', 'X-1', NULL, '', 1700000000000, 1700000000000
+            )
+            """.trimIndent(),
+        )
+        sqlite.version = 1
+        sqlite.close()
+
+        val roomDb = Room.databaseBuilder(context, PharmacyDatabase::class.java, v1DbName)
+            .addMigrations(
+                PharmacyDatabase.MIGRATION_1_2,
+                PharmacyDatabase.MIGRATION_2_3,
+                PharmacyDatabase.MIGRATION_3_4,
+            )
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val meds = roomDb.medicineDao().getAllMedicinesSnapshot()
+            assertEquals(1, meds.size)
+            assertEquals("أموكسيسيلين", meds.first().name)
+            assertEquals(0.0, meds.first().salePrice, 0.001)
+            assertEquals("المستودع الرئيسي", meds.first().warehouseSection)
+            assertEquals(0, roomDb.invoiceDao().getAllInvoicesSnapshot().size)
+        } finally {
+            roomDb.close()
+            context.deleteDatabase(v1DbName)
+        }
+    }
 }
+

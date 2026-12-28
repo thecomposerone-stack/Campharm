@@ -152,9 +152,13 @@ fun AuthScreen(
                 clickable = !hasAdminAccount,
                 onClick = {
                     if (!hasAdminAccount) {
-                        photoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                        )
+                        runCatching {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        }.onFailure {
+                            localError = "تعذر فتح منتقي الصور على هذا الجهاز"
+                        }
                     }
                 },
             )
@@ -228,9 +232,13 @@ fun AuthScreen(
                         // Logo Picker Button
                         Surface(
                             onClick = {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                )
+                                runCatching {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                    )
+                                }.onFailure {
+                                    localError = "تعذر فتح منتقي الصور على هذا الجهاز"
+                                }
                             },
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,

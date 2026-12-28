@@ -90,8 +90,7 @@ fun MedicineDetailSheet(
     var dialogNote by remember { mutableStateOf("") }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
-    if (activeDialog != null) {
-        val mode = activeDialog!!
+    activeDialog?.let { mode ->
         val title = when (mode) {
             StockDialogMode.RESTOCK -> "توريد كمية للمستودع"
             StockDialogMode.SELL -> "بيع سريع وإصدار فاتورة"

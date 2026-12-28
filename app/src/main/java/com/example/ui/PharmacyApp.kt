@@ -236,7 +236,7 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
         // Trigger lightweight daily local auto-backup once after authenticated start.
         LaunchedEffect(uiState.currentUser?.id) {
             if (uiState.currentUser != null) {
-                viewModel.runDailyAutoBackupIfDue(context)
+                viewModel.runDailyAutoBackupIfDue(context.applicationContext)
             }
         }
 
@@ -251,10 +251,10 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                         }
                     }
                     is PharmacyUiEvent.InvoiceCompletedHaptic -> {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
                     }
                     is PharmacyUiEvent.ScanSuccessHaptic -> {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
                     }
                     is PharmacyUiEvent.OpenAddMedicineWithBarcode -> {
                         editingMedicine = null
@@ -262,30 +262,52 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                         showFormSheet = true
                     }
                     is PharmacyUiEvent.ShareCsvFile -> {
-                        val uri = FileProvider.getUriForFile(
-                            context,
-                            "${context.packageName}.fileprovider",
-                            event.file,
-                        )
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/csv"
-                            putExtra(Intent.EXTRA_STREAM, uri)
-                            putExtra(Intent.EXTRA_SUBJECT, event.title)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        runCatching {
+                            val uri = FileProvider.getUriForFile(
+                                context,
+                                "${context.packageName}.fileprovider",
+                                event.file,
+                            )
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/csv"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                putExtra(Intent.EXTRA_SUBJECT, event.title)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, event.title))
+                        }.onFailure {
+                            uiScope.launch {
+                                snackbarHostState.currentSnackbarData?.dismiss()
+                                snackbarHostState.showSnackbar("تعذر فتح نافذة مشاركة الملف على هذا الجهاز")
+                            }
                         }
-                        context.startActivity(Intent.createChooser(shareIntent, event.title))
                     }
                     is PharmacyUiEvent.ShareInvoiceText -> {
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, "فاتورة ${event.invoiceNumber}")
-                            putExtra(Intent.EXTRA_TEXT, event.text)
+                        runCatching {
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "فاتورة ${event.invoiceNumber}")
+                                putExtra(Intent.EXTRA_TEXT, event.text)
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "مشاركة الفاتورة ${event.invoiceNumber}"))
+                        }.onFailure {
+                            uiScope.launch {
+                                snackbarHostState.currentSnackbarData?.dismiss()
+                                snackbarHostState.showSnackbar("تعذر فتح تطبيق المشاركة على هذا الجهاز")
+                            }
                         }
-                        context.startActivity(Intent.createChooser(shareIntent, "مشاركة الفاتورة ${event.invoiceNumber}"))
                     }
                     is PharmacyUiEvent.SaveBackupJson -> {
                         pendingBackupJson = event.jsonContent
-                        createBackupLauncher.launch(event.suggestedName)
+                        runCatching {
+                            createBackupLauncher.launch(event.suggestedName)
+                        }.onFailure {
+                            pendingBackupJson = null
+                            uiScope.launch {
+                                snackbarHostState.currentSnackbarData?.dismiss()
+                                snackbarHostState.showSnackbar("لا يوجد مدير ملفات متاح لحفظ النسخة الاحتياطية")
+                            }
+                        }
                     }
                 }
             }
@@ -683,7 +705,16 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                                 onExportInventoryCsv = { viewModel.exportInventoryCsv(context) },
                                 onExportSalesCsv = { viewModel.exportSalesCsv(context) },
                                 onBackupExport = { viewModel.prepareBackupExport() },
-                                onBackupRestore = { openBackupLauncher.launch(arrayOf("application/json", "text/*")) },
+                                onBackupRestore = {
+                                    runCatching {
+                                        openBackupLauncher.launch(arrayOf("application/json", "text/*"))
+                                    }.onFailure {
+                                        uiScope.launch {
+                                            snackbarHostState.currentSnackbarData?.dismiss()
+                                            snackbarHostState.showSnackbar("لا يوجد مدير ملفات متاح لاختيار النسخة الاحتياطية")
+                                        }
+                                    }
+                                },
                             )
                         }
                     }

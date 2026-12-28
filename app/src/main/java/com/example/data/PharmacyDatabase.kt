@@ -39,7 +39,7 @@ abstract class PharmacyDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: PharmacyDatabase? = null
 
-        private val MIGRATION_1_2 = object : Migration(1, 2) {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE medicines ADD COLUMN costPrice REAL NOT NULL DEFAULT 0.0")
                 db.execSQL("ALTER TABLE medicines ADD COLUMN salePrice REAL NOT NULL DEFAULT 0.0")
@@ -95,7 +95,7 @@ abstract class PharmacyDatabase : RoomDatabase() {
             }
         }
 
-        private val MIGRATION_2_3 = object : Migration(2, 3) {
+        val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE invoices ADD COLUMN status TEXT NOT NULL DEFAULT 'COMPLETED'")
                 db.execSQL("ALTER TABLE invoices ADD COLUMN voidedAtMillis INTEGER")

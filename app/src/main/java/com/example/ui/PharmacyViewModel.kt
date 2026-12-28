@@ -675,17 +675,21 @@ class PharmacyViewModel(
     }
 
     fun updateCartItemQuantity(medicine: Medicine, newQty: Int) {
+        var cappedToMax = false
         controls.update { state ->
             val updated = state.dispenseQuantities.toMutableMap()
             when {
                 newQty <= 0 -> updated.remove(medicine.id)
                 newQty > medicine.quantity -> {
                     updated[medicine.id] = medicine.quantity
-                    emitMessage("الحد الأقصى المتوفر هو ${medicine.quantity}", isError = true)
+                    cappedToMax = true
                 }
                 else -> updated[medicine.id] = newQty
             }
             state.copy(dispenseQuantities = updated)
+        }
+        if (cappedToMax) {
+            emitMessage("الحد الأقصى المتوفر هو ${medicine.quantity}", isError = true)
         }
         persistCurrentCart()
     }
