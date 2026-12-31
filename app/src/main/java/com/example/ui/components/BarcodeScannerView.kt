@@ -61,7 +61,7 @@ fun BarcodeScannerView(
     modifier: Modifier = Modifier,
     torchEnabled: Boolean = false,
     isScanningPaused: Boolean = false,
-    accentColor: Color = Color(0xFF72D9C2),
+    accentColor: Color = Color(0xFFC6E865),
     onBarcodeDetected: (String) -> Unit,
 ) {
     val context = LocalContext.current

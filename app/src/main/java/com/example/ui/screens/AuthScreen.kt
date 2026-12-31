@@ -131,7 +131,6 @@ fun AuthScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .imePadding(),
         contentAlignment = Alignment.Center,
@@ -191,7 +190,7 @@ fun AuthScreen(
             }
 
             Card(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(28.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                 border = BorderStroke(1.dp, semantic.border),
                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
@@ -240,7 +239,7 @@ fun AuthScreen(
                                     localError = "تعذر فتح منتقي الصور على هذا الجهاز"
                                 }
                             },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(50.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             border = BorderStroke(1.dp, semantic.border),
                             modifier = Modifier

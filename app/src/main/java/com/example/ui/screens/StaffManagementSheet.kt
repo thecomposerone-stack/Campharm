@@ -26,7 +26,6 @@ import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PersonAdd
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -61,6 +60,8 @@ import com.example.data.model.UserSummary
 import com.example.domain.Permission
 import com.example.domain.PermissionsHelper
 import com.example.domain.UserRole
+import com.example.ui.components.ThemeModeSelectorCard
+import com.example.ui.state.AppThemeMode
 import com.example.ui.theme.semanticColors
 import com.example.ui.theme.tabularMono
 
@@ -70,6 +71,8 @@ fun StaffManagementSheet(
     currentUser: UserSummary,
     users: List<UserSummary>,
     pharmacySettings: PharmacySettings,
+    themeMode: AppThemeMode = AppThemeMode.DAY_GLASS,
+    onThemeModeChanged: (AppThemeMode) -> Unit = {},
     onDismiss: () -> Unit,
     onImportLogo: (Uri, (String) -> Unit) -> Unit,
     onUpdateBranding: (pharmacyName: String, logoPath: String?) -> Unit,
@@ -153,7 +156,7 @@ fun StaffManagementSheet(
     }
 
     deleteTarget?.let { target ->
-        AlertDialog(
+        com.example.ui.components.ScaleFadeDialog(
             onDismissRequest = { deleteTarget = null },
             title = { Text("حذف حساب ${target.displayName}؟") },
             text = { Text("لن يتمكن هذا الموظف من تسجيل الدخول بعد الحذف، بينما تبقى فواتيره السابقة محفوظة في السجل.") },
@@ -210,6 +213,12 @@ fun StaffManagementSheet(
                     Icon(Icons.Rounded.Close, contentDescription = "إغلاق")
                 }
             }
+
+            // Appearance & Theme Mode (Day Glass / Dark / Auto)
+            ThemeModeSelectorCard(
+                currentMode = themeMode,
+                onSelectMode = onThemeModeChanged,
+            )
 
             // Pharmacy branding card
             Surface(
@@ -455,7 +464,7 @@ private fun StaffEditorDialog(
         )
     }
 
-    AlertDialog(
+    com.example.ui.components.ScaleFadeDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
@@ -579,7 +588,7 @@ private fun ResetPasswordDialog(
     onConfirm: (String) -> Unit,
 ) {
     var newPassword by remember { mutableStateOf("") }
-    AlertDialog(
+    com.example.ui.components.ScaleFadeDialog(
         onDismissRequest = onDismiss,
         title = { Text("تعيين كلمة مرور جديدة") },
         text = {

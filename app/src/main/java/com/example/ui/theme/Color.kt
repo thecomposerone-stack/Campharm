@@ -4,78 +4,80 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-// Clinical Calm — Light Palette
-val CalmEmeraldPrimary = Color(0xFF0D7A67)
-val CalmEmeraldOnPrimary = Color(0xFFFFFFFF)
-val CalmEmeraldPrimaryContainer = Color(0xFFE6F4F1)
-val CalmEmeraldOnPrimaryContainer = Color(0xFF064036)
+// Vibrant Glassy Day Palette (Luminous Porcelain Sky / Frosted Glass / Coral-Orange / Electric Lime)
+val BrandCoralPrimary = Color(0xFFFF5E24)
+val BrandCoralOnPrimary = Color(0xFFFFFFFF)
+val BrandCoralPrimaryContainer = Color(0xFFFFE7DD)
+val BrandCoralOnPrimaryContainer = Color(0xFF8C2500)
 
-val CalmSkySecondary = Color(0xFF0EA5E9)
-val CalmSkyOnSecondary = Color(0xFFFFFFFF)
-val CalmSkyContainer = Color(0xFFF0F9FF)
-val CalmSkyOnSecondaryContainer = Color(0xFF0C4A6E)
+val BrandLimeSecondary = Color(0xFFBDF24A)
+val BrandLimeOnSecondary = Color(0xFF0F172A)
+val BrandLimeContainer = Color(0xFFEAFBD0)
+val BrandLimeOnSecondaryContainer = Color(0xFF233804)
 
-val CalmAmberTertiary = Color(0xFFF59E0B)
-val CalmAmberOnTertiary = Color(0xFFFFFFFF)
-val CalmAmberContainer = Color(0xFFFFFBEB)
-val CalmAmberOnContainer = Color(0xFF92400E)
+val BrandObsidianTertiary = Color(0xFF131A26)
+val BrandObsidianOnTertiary = Color(0xFFFFFFFF)
+val BrandObsidianContainer = Color(0xFF1F2A3C)
+val BrandObsidianOnContainer = Color(0xFFF4F7FC)
 
-val CalmDangerRed = Color(0xFFEF4444)
-val CalmDangerRedOn = Color(0xFFFFFFFF)
-val CalmDangerRedContainer = Color(0xFFFEF2F2)
-val CalmDangerRedOnContainer = Color(0xFF991B1B)
+val BrandDangerRed = Color(0xFFE53935)
+val BrandDangerRedOn = Color(0xFFFFFFFF)
+val BrandDangerRedContainer = Color(0xFFFEECEC)
+val BrandDangerRedOnContainer = Color(0xFF8E1B18)
 
-val LightBackground = Color(0xFFF7F9FB)
+val LightBackground = Color(0xFFF2F6FC)
 val LightOnBackground = Color(0xFF0F172A)
-val LightSurface = Color(0xFFF7F9FB)
+val LightSurface = Color(0xFFF2F6FC)
 val LightOnSurface = Color(0xFF0F172A)
-val LightSurfaceVariant = Color(0xFFEEF2F6)
+val LightSurfaceVariant = Color(0xFFE2EBF7)
 val LightOnSurfaceVariant = Color(0xFF475569)
 val LightOutline = Color(0xFF94A3B8)
-val LightOutlineVariant = Color(0xFFE5E9F0)
-val LightSurfaceContainerLowest = Color(0xFFFFFFFF)
-val LightSurfaceContainerLow = Color(0xFFF8FAFC)
-val LightSurfaceContainer = Color(0xFFF1F5F9)
-val LightSurfaceContainerHigh = Color(0xFFEAEFF5)
-val LightSurfaceContainerHighest = Color(0xFFE2E8F0)
+val LightOutlineVariant = Color(0xCCE2E8F0)
+// Translucent frosted white glass card tiers
+val LightSurfaceContainerLowest = Color(0xD6FFFFFF)
+val LightSurfaceContainerLow = Color(0xC2FFFFFF)
+val LightSurfaceContainer = Color(0xB8E9F1FC)
+val LightSurfaceContainerHigh = Color(0xCCDDE8F7)
+val LightSurfaceContainerHighest = Color(0xFFD2E0F2)
 
-// Clinical Calm — Dark Palette
-val DarkEmeraldPrimary = Color(0xFF34D399)
-val DarkEmeraldOnPrimary = Color(0xFF052E24)
-val DarkEmeraldContainer = Color(0xFF064E3B)
-val DarkEmeraldOnContainer = Color(0xFFD1FAE5)
+// Warm Kinetic Editorial — Dark Palette
+val DarkCoralPrimary = Color(0xFFFF733E)
+val DarkCoralOnPrimary = Color(0xFF2B0B00)
+val DarkCoralContainer = Color(0xFF4F1A06)
+val DarkCoralOnContainer = Color(0xFFFFDDD0)
 
-val DarkSkySecondary = Color(0xFF38BDF8)
-val DarkSkyOnSecondary = Color(0xFF082F49)
-val DarkSkyContainer = Color(0xFF0C4A6E)
-val DarkSkyOnSecondaryContainer = Color(0xFFE0F2FE)
+val DarkLimeSecondary = Color(0xFFC9ED6A)
+val DarkLimeOnSecondary = Color(0xFF151E02)
+val DarkLimeContainer = Color(0xFF2D3C08)
+val DarkLimeOnSecondaryContainer = Color(0xFFE4F7AD)
 
-val DarkAmberTertiary = Color(0xFFFBBF24)
-val DarkAmberOnTertiary = Color(0xFF451A03)
-val DarkAmberContainer = Color(0xFF451A03)
-val DarkAmberOnContainer = Color(0xFFFEF3C7)
+val DarkObsidianTertiary = Color(0xFFF5F2EC)
+val DarkObsidianOnTertiary = Color(0xFF141414)
+val DarkObsidianContainer = Color(0xFF252529)
+val DarkObsidianOnContainer = Color(0xFFF5F2EC)
 
-val DarkDangerRed = Color(0xFFF87171)
-val DarkDangerRedOn = Color(0xFF450A0A)
-val DarkDangerRedContainer = Color(0xFF450A0A)
-val DarkDangerRedOnContainer = Color(0xFFFEE2E2)
+val DarkDangerRed = Color(0xFFFF6B6B)
+val DarkDangerRedOn = Color(0xFF420A0A)
+val DarkDangerRedContainer = Color(0xFF421010)
+val DarkDangerRedOnContainer = Color(0xFFFFD6D6)
 
-val DarkBackground = Color(0xFF0B1215)
-val DarkOnBackground = Color(0xFFE2E8F0)
-val DarkSurface = Color(0xFF0B1215)
-val DarkOnSurface = Color(0xFFE2E8F0)
-val DarkSurfaceVariant = Color(0xFF1E293B)
-val DarkOnSurfaceVariant = Color(0xFF94A3B8)
-val DarkOutline = Color(0xFF475569)
-val DarkOutlineVariant = Color(0xFF1E293B)
-val DarkSurfaceContainerLowest = Color(0xFF111A1E)
-val DarkSurfaceContainerLow = Color(0xFF152026)
-val DarkSurfaceContainer = Color(0xFF1B282F)
-val DarkSurfaceContainerHigh = Color(0xFF22313A)
-val DarkSurfaceContainerHighest = Color(0xFF2A3B46)
+val DarkBackground = Color(0xFF0E0E10)
+val DarkOnBackground = Color(0xFFF5F2EC)
+val DarkSurface = Color(0xFF0E0E10)
+val DarkOnSurface = Color(0xFFF5F2EC)
+val DarkSurfaceVariant = Color(0xFF232327)
+val DarkOnSurfaceVariant = Color(0xFFA39E95)
+val DarkOutline = Color(0xFF56534D)
+val DarkOutlineVariant = Color(0xFF26262A)
+val DarkSurfaceContainerLowest = Color(0xFF17171A)
+val DarkSurfaceContainerLow = Color(0xFF1C1C20)
+val DarkSurfaceContainer = Color(0xFF232328)
+val DarkSurfaceContainerHigh = Color(0xFF2B2B31)
+val DarkSurfaceContainerHighest = Color(0xFF34343B)
 
 @Immutable
 data class PharmacySemanticColors(
+    val isDark: Boolean,
     val success: Color,
     val successContainer: Color,
     val onSuccessContainer: Color,
@@ -89,44 +91,97 @@ data class PharmacySemanticColors(
     val infoContainer: Color,
     val onInfoContainer: Color,
     val border: Color,
+    val glassSurface: Color,
+    val glassBorder: Color,
     val shimmerBase: Color,
     val shimmerHighlight: Color,
+    val obsidian: Color,
+    val obsidianElevated: Color,
+    val onObsidian: Color,
+    val onObsidianMuted: Color,
+    val dockBackground: Color,
+    val dockBorder: Color,
+    val dockItemMuted: Color,
+    val lime: Color,
+    val onLime: Color,
+    val coral: Color,
+    val onCoral: Color,
+    val heroGlowPeach: Color,
+    val heroGlowLavender: Color,
+    val heroGlowAqua: Color,
+    val heroGlowLime: Color,
 )
 
 val LightSemanticColors = PharmacySemanticColors(
-    success = Color(0xFF10B981),
-    successContainer = Color(0xFFECFDF5),
-    onSuccessContainer = Color(0xFF065F46),
-    warning = Color(0xFFF59E0B),
-    warningContainer = Color(0xFFFFFBEB),
-    onWarningContainer = Color(0xFF92400E),
-    danger = Color(0xFFEF4444),
-    dangerContainer = Color(0xFFFEF2F2),
-    onDangerContainer = Color(0xFF991B1B),
-    info = Color(0xFF0EA5E9),
-    infoContainer = Color(0xFFF0F9FF),
-    onInfoContainer = Color(0xFF0369A1),
-    border = Color(0xFFE5E9F0),
-    shimmerBase = Color(0xFFEDF1F5),
-    shimmerHighlight = Color(0xFFF8FAFC),
+    isDark = false,
+    success = Color(0xFF2B8A14),
+    successContainer = Color(0xDCF0FDD2),
+    onSuccessContainer = Color(0xFF1B4B08),
+    warning = Color(0xFFD97706),
+    warningContainer = Color(0xE6FFF4D6),
+    onWarningContainer = Color(0xFF7C3F00),
+    danger = Color(0xFFE53935),
+    dangerContainer = Color(0xE6FEE8E8),
+    onDangerContainer = Color(0xFF8E1B18),
+    info = Color(0xFF4F46E5),
+    infoContainer = Color(0xDCEBEBFF),
+    onInfoContainer = Color(0xFF2E268A),
+    border = Color(0xD9FFFFFF),
+    glassSurface = Color(0xCEFFFFFF),
+    glassBorder = Color(0xF5FFFFFF),
+    shimmerBase = Color(0xFFE2EBF7),
+    shimmerHighlight = Color(0xFFFDFEFF),
+    obsidian = Color(0xEB111827),
+    obsidianElevated = Color(0xFF1E293B),
+    onObsidian = Color(0xFFFFFFFF),
+    onObsidianMuted = Color(0xFFBAC4D6),
+    dockBackground = Color(0xDEFFFFFF),
+    dockBorder = Color(0xF7FFFFFF),
+    dockItemMuted = Color(0xFF475569),
+    lime = Color(0xFFBDF24A),
+    onLime = Color(0xFF0F172A),
+    coral = Color(0xFFFF5E24),
+    onCoral = Color(0xFFFFFFFF),
+    heroGlowPeach = Color(0xFFFFCBB3),
+    heroGlowLavender = Color(0xFFD7CBFF),
+    heroGlowAqua = Color(0xFFBCEBFF),
+    heroGlowLime = Color(0xFFD9F9B8),
 )
 
 val DarkSemanticColors = PharmacySemanticColors(
-    success = Color(0xFF34D399),
-    successContainer = Color(0xFF064E3B),
-    onSuccessContainer = Color(0xFFD1FAE5),
+    isDark = true,
+    success = Color(0xFFC9ED6A),
+    successContainer = Color(0xFF273607),
+    onSuccessContainer = Color(0xFFE2F7AD),
     warning = Color(0xFFFBBF24),
-    warningContainer = Color(0xFF451A03),
-    onWarningContainer = Color(0xFFFEF3C7),
-    danger = Color(0xFFF87171),
-    dangerContainer = Color(0xFF450A0A),
-    onDangerContainer = Color(0xFFFEE2E2),
-    info = Color(0xFF38BDF8),
-    infoContainer = Color(0xFF0C4A6E),
-    onInfoContainer = Color(0xFFE0F2FE),
-    border = Color(0xFF1E293B),
-    shimmerBase = Color(0xFF152026),
-    shimmerHighlight = Color(0xFF1F2F38),
+    warningContainer = Color(0xFF3E2605),
+    onWarningContainer = Color(0xFFFEF0C7),
+    danger = Color(0xFFFF6B6B),
+    dangerContainer = Color(0xFF421010),
+    onDangerContainer = Color(0xFFFFD6D6),
+    info = Color(0xFFA79FFF),
+    infoContainer = Color(0xFF241F4B),
+    onInfoContainer = Color(0xFFE3DFFF),
+    border = Color(0xFF26262A),
+    glassSurface = Color(0xFF17171A),
+    glassBorder = Color(0xFF2B2B31),
+    shimmerBase = Color(0xFF1B1B1F),
+    shimmerHighlight = Color(0xFF28282E),
+    obsidian = Color(0xFF1D1D21),
+    obsidianElevated = Color(0xFF2A2A30),
+    onObsidian = Color(0xFFF5F2EC),
+    onObsidianMuted = Color(0xFF9F9B93),
+    dockBackground = Color(0xF01B1B20),
+    dockBorder = Color(0xFF2E2E35),
+    dockItemMuted = Color(0xFF9F9B93),
+    lime = Color(0xFFC9ED6A),
+    onLime = Color(0xFF141414),
+    coral = Color(0xFFFF733E),
+    onCoral = Color(0xFFFFFFFF),
+    heroGlowPeach = Color(0xFF2D1912),
+    heroGlowLavender = Color(0xFF1D182C),
+    heroGlowAqua = Color(0xFF10222B),
+    heroGlowLime = Color(0xFF1A2512),
 )
 
 val LocalPharmacySemanticColors = staticCompositionLocalOf { LightSemanticColors }

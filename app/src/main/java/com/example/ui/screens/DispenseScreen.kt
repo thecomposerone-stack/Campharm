@@ -2,6 +2,9 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,7 +33,8 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -68,10 +72,18 @@ import com.example.domain.InventoryRules
 import com.example.domain.Permission
 import com.example.ui.components.EmptyInventoryIllustration
 import com.example.ui.components.ExpiryBadge
+import com.example.ui.components.PharmacyMotion
 import com.example.ui.components.QuantityStepper
+import com.example.ui.components.ScaleFadeDialog
 import com.example.ui.components.StockStatusBadge
 import com.example.ui.state.PharmacyUiState
 import com.example.ui.state.formatMoney
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.sp
+import com.example.ui.theme.cairoTabular
 import com.example.ui.theme.semanticColors
 import com.example.ui.theme.tabularMono
 
@@ -93,6 +105,8 @@ fun DispenseScreen(
     onDiscountChanged: (String) -> Unit,
     onNoteChanged: (String) -> Unit,
     onConfirmSale: () -> Unit,
+    isSoundMuted: Boolean = false,
+    onToggleSoundMute: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val semantic = MaterialTheme.semanticColors
@@ -130,7 +144,7 @@ fun DispenseScreen(
     }
 
     if (showCheckoutConfirm && uiState.dispenseCart.isNotEmpty()) {
-        AlertDialog(
+        ScaleFadeDialog(
             onDismissRequest = { showCheckoutConfirm = false },
             title = { Text("تأكيد إصدار الفاتورة") },
             text = {
@@ -201,19 +215,31 @@ fun DispenseScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (uiState.dispenseCart.isNotEmpty()) {
-                    TextButton(
-                        onClick = onClearCart,
-                        modifier = Modifier.testTag("dispense_clear_cart"),
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    IconButton(
+                        onClick = onToggleSoundMute,
+                        modifier = Modifier.testTag("dispense_sound_mute_toggle"),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = semantic.danger,
+                            imageVector = if (isSoundMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                            contentDescription = if (isSoundMuted) "تشغيل أصوات الكاشير" else "كتم أصوات الكاشير",
+                            tint = if (isSoundMuted) semantic.danger else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Spacer(modifier = Modifier.size(4.dp))
-                        Text("إفراغ", color = semantic.danger)
+                    }
+                    if (uiState.dispenseCart.isNotEmpty()) {
+                        TextButton(
+                            onClick = onClearCart,
+                            modifier = Modifier.testTag("dispense_clear_cart"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = semantic.danger,
+                            )
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text("إفراغ", color = semantic.danger)
+                        }
                     }
                 }
             }
@@ -268,22 +294,26 @@ fun DispenseScreen(
                     onDone = { tryAutoAddExactBarcode(manualSearch) },
                 ),
                 singleLine = true,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(50.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = semantic.border,
+                    focusedBorderColor = semantic.coral,
+                    unfocusedBorderColor = semantic.border.copy(alpha = 0.7f),
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("dispense_manual_search"),
             )
 
-            AnimatedVisibility(visible = matchingMedicines.isNotEmpty()) {
+            AnimatedVisibility(
+                visible = matchingMedicines.isNotEmpty(),
+                enter = PharmacyMotion.panelEnter(),
+                exit = PharmacyMotion.panelExit(),
+            ) {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(24.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                     ),
@@ -364,7 +394,9 @@ fun DispenseScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .widthIn(max = 720.dp)
-                            .animateContentSize()
+                            .animateContentSize(
+                                animationSpec = tween(PharmacyMotion.SCREEN_FADE_MS, easing = PharmacyMotion.Easing),
+                            )
                             .testTag("dispense_cart_item_${item.medicine.id}"),
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(
@@ -383,12 +415,19 @@ fun DispenseScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = item.medicine.name,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                        Text(
+                                            text = item.medicine.name,
+                                            style = MaterialTheme.typography.bodyLarge.copy(
+                                                fontSize = 15.sp,
+                                                lineHeight = 22.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            ),
+                                            textAlign = TextAlign.Left,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                     val expText = if (item.medicine.expiryDateMillis != null) {
                                         "انتهاء: ${item.medicine.formattedExpiryDate()}"
                                     } else {
@@ -433,7 +472,9 @@ fun DispenseScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .widthIn(max = 720.dp)
-                            .animateContentSize(),
+                            .animateContentSize(
+                                animationSpec = tween(PharmacyMotion.SCREEN_FADE_MS, easing = PharmacyMotion.Easing),
+                            ),
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -474,7 +515,11 @@ fun DispenseScreen(
                                 )
                             }
 
-                            AnimatedVisibility(visible = showMetaExpanded) {
+                            AnimatedVisibility(
+                                visible = showMetaExpanded,
+                                enter = PharmacyMotion.panelEnter(),
+                                exit = PharmacyMotion.panelExit(),
+                            ) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -577,14 +622,17 @@ fun DispenseScreen(
                             }
                             Text(
                                 text = formatMoney(uiState.cartNetTotal, currency),
-                                style = MaterialTheme.typography.headlineMedium.tabularMono(FontWeight.Bold),
+                                style = MaterialTheme.typography.headlineMedium.cairoTabular(FontWeight.Bold).copy(
+                                    fontSize = 22.sp,
+                                    lineHeight = 28.sp,
+                                ),
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
                         Button(
                             onClick = { showCheckoutConfirm = true },
                             enabled = !uiState.isCheckingOut,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(50.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(52.dp)

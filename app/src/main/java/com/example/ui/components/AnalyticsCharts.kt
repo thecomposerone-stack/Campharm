@@ -62,7 +62,7 @@ fun SalesBarChartCard(
 
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
         border = BorderStroke(1.dp, MaterialTheme.semanticColors.border),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
@@ -176,18 +176,19 @@ fun CategoryDistributionCard(
     currency: String,
     modifier: Modifier = Modifier,
 ) {
+    val semantic = MaterialTheme.semanticColors
     val palette = listOf(
         MaterialTheme.colorScheme.primary,
-        MaterialTheme.colorScheme.secondary,
-        MaterialTheme.colorScheme.tertiary,
-        Color(0xFF3E8E7E),
-        Color(0xFF5D7A8C),
-        Color(0xFFB57C3C),
+        semantic.obsidian,
+        semantic.lime,
+        semantic.info,
+        semantic.warning,
+        semantic.success,
     )
 
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
         border = BorderStroke(1.dp, MaterialTheme.semanticColors.border),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
@@ -310,7 +311,7 @@ fun WarehouseSummaryCard(
 
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
         border = BorderStroke(1.dp, MaterialTheme.semanticColors.border),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
@@ -423,7 +424,7 @@ fun TopSellingMedicinesCard(
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
         border = BorderStroke(1.dp, MaterialTheme.semanticColors.border),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),

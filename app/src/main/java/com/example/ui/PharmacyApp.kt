@@ -3,6 +3,14 @@ package com.example.ui
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -10,17 +18,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Inventory2
@@ -31,7 +42,6 @@ import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Summarize
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -45,8 +55,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -84,7 +92,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -103,7 +111,14 @@ import com.example.ui.screens.ScannerScreen
 import com.example.ui.screens.StaffManagementSheet
 import com.example.ui.state.InventoryFilter
 import com.example.ui.state.ScannerMode
+import com.example.ui.components.PharmacyMotion
+import com.example.ui.components.ScaleFadeDialog
+import com.example.ui.components.ThemeSettingsDialog
+import com.example.ui.components.TopAlertBanner
+import com.example.ui.components.TopAlertState
+import com.example.ui.theme.GlassAmbientBackdrop
 import com.example.ui.theme.semanticColors
+import com.example.util.PharmacySoundPlayer
 
 private object Routes {
     const val DASHBOARD = "dashboard"
@@ -143,12 +158,39 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
         val backStackEntry by navController.currentBackStackEntryAsState()
         val currentRoute = backStackEntry?.destination?.route ?: Routes.DASHBOARD
 
-        val snackbarHostState = remember { SnackbarHostState() }
-        val uiScope = rememberCoroutineScope()
+        val soundPlayer = remember(context) { PharmacySoundPlayer(context) }
+        var isSoundMuted by remember(soundPlayer) { mutableStateOf(soundPlayer.isMuted) }
+        DisposableEffect(soundPlayer) {
+            onDispose { soundPlayer.release() }
+        }
+        fun toggleSoundMute() {
+            isSoundMuted = soundPlayer.toggleMuted()
+        }
+
+        var activeTopAlert by remember { mutableStateOf<TopAlertState?>(null) }
+        var alertSequence by remember { mutableLongStateOf(0L) }
         val lifecycleOwner = LocalLifecycleOwner.current
+
+        fun showTopAlert(message: String, isError: Boolean = false) {
+            alertSequence += 1L
+            activeTopAlert = TopAlertState(
+                id = alertSequence,
+                message = message,
+                isError = isError,
+            )
+        }
+
+        LaunchedEffect(activeTopAlert?.id) {
+            val current = activeTopAlert ?: return@LaunchedEffect
+            delay(if (current.isError) 3600L else 2600L)
+            if (activeTopAlert?.id == current.id) {
+                activeTopAlert = null
+            }
+        }
 
         var showFormSheet by remember { mutableStateOf(false) }
         var showStaffSheet by remember { mutableStateOf(false) }
+        var showThemeDialog by remember { mutableStateOf(false) }
         var editingMedicine by remember { mutableStateOf<Medicine?>(null) }
         var prefilledBarcode by remember { mutableStateOf("") }
         var detailMedicineId by remember { mutableStateOf<Long?>(null) }
@@ -244,11 +286,11 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
             viewModel.events.collect { event ->
                 when (event) {
                     is PharmacyUiEvent.ShowMessage -> {
-                        // Never block subsequent haptic/navigation/share events waiting for snackbar timeout.
-                        uiScope.launch {
-                            snackbarHostState.currentSnackbarData?.dismiss()
-                            snackbarHostState.showSnackbar(event.message)
-                        }
+                        // Instant top banner (0ms for errors, 100ms fade for info) — never blocks subsequent events.
+                        showTopAlert(event.message, isError = event.isError)
+                    }
+                    is PharmacyUiEvent.PlaySound -> {
+                        soundPlayer.play(event.sound)
                     }
                     is PharmacyUiEvent.InvoiceCompletedHaptic -> {
                         runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
@@ -276,10 +318,7 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                             }
                             context.startActivity(Intent.createChooser(shareIntent, event.title))
                         }.onFailure {
-                            uiScope.launch {
-                                snackbarHostState.currentSnackbarData?.dismiss()
-                                snackbarHostState.showSnackbar("تعذر فتح نافذة مشاركة الملف على هذا الجهاز")
-                            }
+                            showTopAlert("تعذر فتح نافذة مشاركة الملف على هذا الجهاز", isError = true)
                         }
                     }
                     is PharmacyUiEvent.ShareInvoiceText -> {
@@ -291,10 +330,7 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                             }
                             context.startActivity(Intent.createChooser(shareIntent, "مشاركة الفاتورة ${event.invoiceNumber}"))
                         }.onFailure {
-                            uiScope.launch {
-                                snackbarHostState.currentSnackbarData?.dismiss()
-                                snackbarHostState.showSnackbar("تعذر فتح تطبيق المشاركة على هذا الجهاز")
-                            }
+                            showTopAlert("تعذر فتح تطبيق المشاركة على هذا الجهاز", isError = true)
                         }
                     }
                     is PharmacyUiEvent.SaveBackupJson -> {
@@ -303,10 +339,7 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                             createBackupLauncher.launch(event.suggestedName)
                         }.onFailure {
                             pendingBackupJson = null
-                            uiScope.launch {
-                                snackbarHostState.currentSnackbarData?.dismiss()
-                                snackbarHostState.showSnackbar("لا يوجد مدير ملفات متاح لحفظ النسخة الاحتياطية")
-                            }
+                            showTopAlert("لا يوجد مدير ملفات متاح لحفظ النسخة الاحتياطية", isError = true)
                         }
                     }
                 }
@@ -324,29 +357,46 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
             return@CompositionLocalProvider
         }
 
+        if (showThemeDialog) {
+            ThemeSettingsDialog(
+                currentMode = uiState.themeMode,
+                onSelectMode = { viewModel.onThemeModeChanged(it) },
+                onDismiss = { showThemeDialog = false },
+            )
+        }
+
         val activeUser = uiState.currentUser
         if (!uiState.hasAdminAccount || activeUser == null) {
-            Scaffold(
-                containerColor = MaterialTheme.colorScheme.background,
-                snackbarHost = { SnackbarHost(snackbarHostState) },
-                contentWindowInsets = WindowInsets.safeDrawing,
-            ) { _ ->
-                AuthScreen(
-                    hasAdminAccount = uiState.hasAdminAccount,
-                    pharmacySettings = uiState.pharmacySettings,
-                    rememberedUsername = uiState.rememberedUsername,
-                    authErrorMessage = uiState.authErrorMessage,
-                    authBusy = uiState.authBusy,
-                    onClearError = { viewModel.clearAuthError() },
-                    onImportLogo = { uri, onSaved ->
-                        viewModel.importLogoFromUri(context, uri, onSaved)
-                    },
-                    onBootstrapAdmin = { displayName, username, password, pharmacyName, logoPath ->
-                        viewModel.bootstrapAdmin(displayName, username, password, pharmacyName, logoPath)
-                    },
-                    onLogin = { username, password ->
-                        viewModel.login(username, password)
-                    },
+            Box(modifier = Modifier.fillMaxSize()) {
+                GlassAmbientBackdrop()
+                Scaffold(
+                    containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                    contentWindowInsets = WindowInsets.safeDrawing,
+                ) { _ ->
+                    AuthScreen(
+                        hasAdminAccount = uiState.hasAdminAccount,
+                        pharmacySettings = uiState.pharmacySettings,
+                        rememberedUsername = uiState.rememberedUsername,
+                        authErrorMessage = uiState.authErrorMessage,
+                        authBusy = uiState.authBusy,
+                        onClearError = { viewModel.clearAuthError() },
+                        onImportLogo = { uri, onSaved ->
+                            viewModel.importLogoFromUri(context, uri, onSaved)
+                        },
+                        onBootstrapAdmin = { displayName, username, password, pharmacyName, logoPath ->
+                            viewModel.bootstrapAdmin(displayName, username, password, pharmacyName, logoPath)
+                        },
+                        onLogin = { username, password ->
+                            viewModel.login(username, password)
+                        },
+                    )
+                }
+                TopAlertBanner(
+                    alert = activeTopAlert,
+                    onDismiss = { activeTopAlert = null },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(WindowInsets.safeDrawing),
                 )
             }
             return@CompositionLocalProvider
@@ -357,6 +407,8 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                 currentUser = activeUser,
                 users = uiState.allUsers,
                 pharmacySettings = uiState.pharmacySettings,
+                themeMode = uiState.themeMode,
+                onThemeModeChanged = { viewModel.onThemeModeChanged(it) },
                 onDismiss = { showStaffSheet = false },
                 onImportLogo = { uri, onSaved ->
                     viewModel.importLogoFromUri(context, uri, onSaved)
@@ -458,7 +510,7 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                 canVoidInvoice = uiState.can(Permission.VOID_INVOICES),
                 canViewProfit = uiState.can(Permission.VIEW_REPORTS),
                 onDismiss = { viewModel.dismissGeneratedInvoice() },
-                onShare = { viewModel.shareInvoice(invWithItems) },
+                onShare = { paidAmount -> viewModel.shareInvoice(invWithItems, paidAmount) },
                 onVoidInvoice = { reason -> viewModel.voidInvoice(invWithItems.invoice.id, reason) },
             )
         }
@@ -471,7 +523,7 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                     "غير محدد"
                 }
             }
-            AlertDialog(
+            ScaleFadeDialog(
                 onDismissRequest = { viewModel.dismissPendingBackupRestore() },
                 title = { Text("تأكيد استعادة النسخة الاحتياطية") },
                 text = {
@@ -517,10 +569,11 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useRail = maxWidth >= 600.dp
 
+            GlassAmbientBackdrop()
+
             Scaffold(
-                containerColor = MaterialTheme.colorScheme.background,
+                containerColor = androidx.compose.ui.graphics.Color.Transparent,
                 contentWindowInsets = WindowInsets.safeDrawing,
-                snackbarHost = { SnackbarHost(snackbarHostState) },
                 bottomBar = {
                     if (!useRail) {
                         CalmBottomNavigationBar(
@@ -592,11 +645,17 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                     NavHost(
                         navController = navController,
                         startDestination = Routes.DASHBOARD,
+                        enterTransition = { PharmacyMotion.screenFadeThroughEnter() },
+                        exitTransition = { PharmacyMotion.screenFadeThroughExit() },
+                        popEnterTransition = { PharmacyMotion.screenFadeThroughEnter() },
+                        popExitTransition = { PharmacyMotion.screenFadeThroughExit() },
                         modifier = Modifier.weight(1f),
                     ) {
                         composable(Routes.DASHBOARD) {
                             DashboardScreen(
                                 uiState = uiState,
+                                isSoundMuted = isSoundMuted,
+                                onToggleSoundMute = ::toggleSoundMute,
                                 onCurrencyChanged = { viewModel.onCurrencyChanged(it) },
                                 onSearchSubmit = { query ->
                                     viewModel.onSearchQueryChanged(query)
@@ -623,6 +682,7 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                                 onInvoiceClick = { inv -> viewModel.openInvoiceViewer(inv) },
                                 onLoadDemoData = { viewModel.loadDemoData() },
                                 onOpenStaffManagement = { showStaffSheet = true },
+                                onOpenThemeSettings = { showThemeDialog = true },
                                 onLogout = {
                                     showStaffSheet = false
                                     detailMedicineId = null
@@ -655,6 +715,8 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                         composable(Routes.SCANNER) {
                             ScannerScreen(
                                 uiState = uiState,
+                                isSoundMuted = isSoundMuted,
+                                onToggleSoundMute = ::toggleSoundMute,
                                 onModeChanged = { viewModel.onScannerModeChanged(it) },
                                 onBarcodeDetected = { viewModel.onBarcodeScanned(it) },
                                 onDismissResult = { viewModel.dismissScannerResult() },
@@ -679,6 +741,8 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                         composable(Routes.DISPENSE) {
                             DispenseScreen(
                                 uiState = uiState,
+                                isSoundMuted = isSoundMuted,
+                                onToggleSoundMute = ::toggleSoundMute,
                                 onOpenScannerForDispense = {
                                     viewModel.onScannerModeChanged(ScannerMode.DISPENSE)
                                     navigateTopLevel(Routes.SCANNER)
@@ -709,10 +773,7 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                                     runCatching {
                                         openBackupLauncher.launch(arrayOf("application/json", "text/*"))
                                     }.onFailure {
-                                        uiScope.launch {
-                                            snackbarHostState.currentSnackbarData?.dismiss()
-                                            snackbarHostState.showSnackbar("لا يوجد مدير ملفات متاح لاختيار النسخة الاحتياطية")
-                                        }
+                                        showTopAlert("لا يوجد مدير ملفات متاح لاختيار النسخة الاحتياطية", isError = true)
                                     }
                                 },
                             )
@@ -720,13 +781,22 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                     }
                 }
             }
+
+            TopAlertBanner(
+                alert = activeTopAlert,
+                onDismiss = { activeTopAlert = null },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            )
         }
     }
 }
 
 /**
- * Clean 4-tab bottom bar with a prominent circular center barcode scanner button.
- * Respects WindowInsets.navigationBars explicitly for edge-to-edge gesture/3-button nav safety.
+ * Floating Obsidian Pill Navigation Dock inspired by the reference design.
+ * Active destination expands smoothly with a spring-animated Coral-Orange pill showing icon + label.
+ * Explicitly respects WindowInsets.navigationBars for gesture/3-button nav safety.
  */
 @Composable
 private fun CalmBottomNavigationBar(
@@ -740,119 +810,158 @@ private fun CalmBottomNavigationBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.navigationBars),
-        contentAlignment = Alignment.BottomCenter,
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            shadowElevation = 0.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 520.dp),
+            color = semantic.dockBackground,
+            shape = RoundedCornerShape(50.dp),
+            border = BorderStroke(1.2.dp, semantic.dockBorder),
+            shadowElevation = if (semantic.isDark) 8.dp else 10.dp,
             tonalElevation = 0.dp,
         ) {
-            Column {
-                HorizontalDivider(thickness = 1.dp, color = semantic.border)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(66.dp)
-                        .padding(horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceAround,
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                startNavItems.forEach { item ->
+                    FloatingDockTabItem(
+                        item = item,
+                        selected = currentRoute == item.route,
+                        cartUnits = cartUnits,
+                        alertsCount = alertsCount,
+                        onClick = { onSelectRoute(item.route) },
+                    )
+                }
+
+                // Prominent Scanner Pill / Circle inside dock
+                val scanSelected = currentRoute == Routes.SCANNER
+                val scanBg by animateColorAsState(
+                    targetValue = when {
+                        scanSelected -> semantic.lime
+                        semantic.isDark -> semantic.obsidianElevated
+                        else -> semantic.obsidian
+                    },
+                    animationSpec = tween(PharmacyMotion.SCREEN_FADE_MS, easing = PharmacyMotion.Easing),
+                    label = "scan_pill_bg",
+                )
+                val scanFg by animateColorAsState(
+                    targetValue = if (scanSelected) semantic.onLime else semantic.lime,
+                    animationSpec = tween(PharmacyMotion.SCREEN_FADE_MS, easing = PharmacyMotion.Easing),
+                    label = "scan_pill_fg",
+                )
+                Surface(
+                    onClick = onOpenScanner,
+                    shape = CircleShape,
+                    color = scanBg,
+                    contentColor = scanFg,
+                    border = BorderStroke(
+                        width = 1.5.dp,
+                        color = if (scanSelected) semantic.lime else semantic.lime.copy(alpha = 0.55f),
+                    ),
+                    modifier = Modifier.testTag("nav_scan"),
                 ) {
-                    startNavItems.forEach { item ->
-                        CalmNavTabItem(
-                            item = item,
-                            selected = currentRoute == item.route,
-                            cartUnits = cartUnits,
-                            alertsCount = alertsCount,
-                            onClick = { onSelectRoute(item.route) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-
-                    // Spacer slot for prominent center circular scanner button
-                    Box(modifier = Modifier.size(68.dp))
-
-                    endNavItems.forEach { item ->
-                        CalmNavTabItem(
-                            item = item,
-                            selected = currentRoute == item.route,
-                            cartUnits = cartUnits,
-                            alertsCount = alertsCount,
-                            onClick = { onSelectRoute(item.route) },
-                            modifier = Modifier.weight(1f),
+                    Box(
+                        modifier = Modifier.size(48.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCodeScanner,
+                            contentDescription = stringResource(R.string.cd_scan_barcode),
+                            modifier = Modifier.size(22.dp),
                         )
                     }
                 }
-            }
-        }
 
-        // Prominent 1-tap circular scanner button
-        Surface(
-            onClick = onOpenScanner,
-            shape = CircleShape,
-            color = if (currentRoute == Routes.SCANNER) {
-                MaterialTheme.colorScheme.secondary
-            } else {
-                MaterialTheme.colorScheme.primary
-            },
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            border = BorderStroke(3.dp, MaterialTheme.colorScheme.surfaceContainerLowest),
-            shadowElevation = 4.dp,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .offset(y = (-12).dp)
-                .size(58.dp)
-                .testTag("nav_scan"),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Rounded.QrCodeScanner,
-                    contentDescription = stringResource(R.string.cd_scan_barcode),
-                    modifier = Modifier.size(26.dp),
-                )
+                endNavItems.forEach { item ->
+                    FloatingDockTabItem(
+                        item = item,
+                        selected = currentRoute == item.route,
+                        cartUnits = cartUnits,
+                        alertsCount = alertsCount,
+                        onClick = { onSelectRoute(item.route) },
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun CalmNavTabItem(
+private fun FloatingDockTabItem(
     item: NavItem,
     selected: Boolean,
     cartUnits: Int,
     alertsCount: Int,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    val contentColor = if (selected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    Column(
-        modifier = modifier
-            .height(58.dp)
-            .clip(CircleShape)
-            .clickable(onClick = onClick)
+    val semantic = MaterialTheme.semanticColors
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) semantic.coral else androidx.compose.ui.graphics.Color.Transparent,
+        animationSpec = tween(PharmacyMotion.SCREEN_FADE_MS, easing = PharmacyMotion.Easing),
+        label = "dock_tab_bg",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) semantic.onCoral else semantic.dockItemMuted,
+        animationSpec = tween(PharmacyMotion.SCREEN_FADE_MS, easing = PharmacyMotion.Easing),
+        label = "dock_tab_fg",
+    )
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50.dp),
+        color = bgColor,
+        modifier = Modifier
+            .height(48.dp)
+            .widthIn(min = 48.dp)
+            .animateContentSize(
+                animationSpec = tween(PharmacyMotion.SCREEN_FADE_MS, easing = PharmacyMotion.Easing),
+            )
             .testTag(item.testTag),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
     ) {
-        NavIconWithBadge(
-            item = item,
-            selected = selected,
-            cartUnits = cartUnits,
-            alertsCount = alertsCount,
-            tint = contentColor,
-        )
-        Text(
-            text = stringResource(item.labelRes),
-            style = MaterialTheme.typography.labelSmall,
-            color = contentColor,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = if (selected) 12.dp else 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            NavIconWithBadge(
+                item = item,
+                selected = selected,
+                cartUnits = cartUnits,
+                alertsCount = alertsCount,
+                tint = contentColor,
+            )
+            AnimatedVisibility(
+                visible = selected,
+                enter = fadeIn(tween(PharmacyMotion.SCREEN_FADE_MS, easing = PharmacyMotion.Easing)) +
+                    expandHorizontally(
+                        animationSpec = tween(PharmacyMotion.SCREEN_FADE_MS, easing = PharmacyMotion.Easing),
+                    ),
+                exit = fadeOut(tween(PharmacyMotion.SCREEN_EXIT_MS, easing = PharmacyMotion.Easing)) +
+                    shrinkHorizontally(
+                        animationSpec = tween(PharmacyMotion.ALERT_INFO_MS, easing = PharmacyMotion.Easing),
+                    ),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(item.labelRes),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = contentColor,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
     }
 }
 

@@ -22,6 +22,7 @@ import com.example.domain.ArabicSearch
 import com.example.domain.InventoryRules
 import com.example.domain.Permission
 import com.example.domain.UserRole
+import com.example.ui.state.AppThemeMode
 import com.example.ui.state.DispenseCartItem
 import com.example.ui.state.InventoryFilter
 import com.example.ui.state.InventorySort
@@ -47,12 +48,15 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
 
+import com.example.util.PharmacySound
+
 sealed interface PharmacyUiEvent {
     data class ShowMessage(val message: String, val isError: Boolean = false) : PharmacyUiEvent
     data class OpenAddMedicineWithBarcode(val barcode: String) : PharmacyUiEvent
     data class ShareCsvFile(val file: File, val title: String) : PharmacyUiEvent
     data class ShareInvoiceText(val text: String, val invoiceNumber: String) : PharmacyUiEvent
     data class SaveBackupJson(val suggestedName: String, val jsonContent: String) : PharmacyUiEvent
+    data class PlaySound(val sound: PharmacySound) : PharmacyUiEvent
     data object InvoiceCompletedHaptic : PharmacyUiEvent
     data object ScanSuccessHaptic : PharmacyUiEvent
 }
@@ -92,6 +96,7 @@ private data class LocalControlsState(
     val pendingRestoreBackup: BackupPreview? = null,
     val lastAutoBackupMillis: Long = 0L,
     val rememberedUsername: String = "",
+    val themeMode: AppThemeMode = AppThemeMode.DAY_GLASS,
 )
 
 class PharmacyViewModel(
@@ -101,8 +106,29 @@ class PharmacyViewModel(
 
     private val controls = MutableStateFlow(loadInitialControls(prefs))
 
-    private val _events = MutableSharedFlow<PharmacyUiEvent>(extraBufferCapacity = 12)
+    private val _events = MutableSharedFlow<PharmacyUiEvent>(extraBufferCapacity = 24)
     val events: SharedFlow<PharmacyUiEvent> = _events.asSharedFlow()
+
+    // Tracks low-stock medicine IDs that already played their subtle ping in the current cart session
+    // so the warning never repeats on every box scanned of the same item.
+    private val alertedLowStockIds = mutableSetOf<Long>()
+
+    private fun playSound(sound: PharmacySound) {
+        _events.tryEmit(PharmacyUiEvent.PlaySound(sound))
+    }
+
+    private fun maybePlayLowStockPingOnce(medicine: Medicine, newQtyInCart: Int) {
+        val remainingAfterSale = medicine.quantity - newQtyInCart
+        val isLow = medicine.stockStatus == StockStatus.LOW_STOCK ||
+            (medicine.minThreshold > 0 && remainingAfterSale in 1..medicine.minThreshold)
+        if (isLow && alertedLowStockIds.add(medicine.id)) {
+            viewModelScope.launch {
+                // Short gap after the 60ms scan beep so both cues stay crisp and non-overlapping.
+                delay(75L)
+                playSound(PharmacySound.LOW_STOCK_PING)
+            }
+        }
+    }
 
     private val domainFlow = combine(
         repository.allMedicines,
@@ -242,6 +268,7 @@ class PharmacyViewModel(
             pendingRestoreBackup = ctrl.pendingRestoreBackup,
             lastAutoBackupMillis = ctrl.lastAutoBackupMillis,
             rememberedUsername = ctrl.rememberedUsername,
+            themeMode = ctrl.themeMode,
         )
     }
         .flowOn(Dispatchers.Default)
@@ -483,6 +510,11 @@ class PharmacyViewModel(
         controls.update { it.copy(currencySymbol = symbol) }
     }
 
+    fun onThemeModeChanged(mode: AppThemeMode) {
+        prefs?.edit()?.putString(KEY_THEME_MODE, mode.storageKey)?.apply()
+        controls.update { it.copy(themeMode = mode) }
+    }
+
     fun onSearchQueryChanged(query: String) {
         controls.update { it.copy(searchQuery = query) }
     }
@@ -561,6 +593,7 @@ class PharmacyViewModel(
                     controls.update { it.copy(scannerResult = null) }
                     _events.emit(PharmacyUiEvent.OpenAddMedicineWithBarcode(code))
                 } else if (mode == ScannerMode.DISPENSE) {
+                    playSound(PharmacySound.SCAN_ERROR)
                     showFlash(
                         title = "باركود غير مسجل",
                         subtitle = code,
@@ -568,19 +601,23 @@ class PharmacyViewModel(
                     )
                     controls.update { it.copy(scannerResult = ScannerLookupResult.NotFound(code)) }
                 } else {
+                    playSound(PharmacySound.SCAN_ERROR)
                     controls.update { it.copy(scannerResult = ScannerLookupResult.NotFound(code)) }
                 }
             } else {
                 when (mode) {
                     ScannerMode.CHECK, ScannerMode.ADD_RESTOCK -> {
                         controls.update { it.copy(scannerResult = ScannerLookupResult.Found(found)) }
+                        playSound(PharmacySound.SCAN_SUCCESS)
                         _events.emit(PharmacyUiEvent.ScanSuccessHaptic)
                     }
                     ScannerMode.DISPENSE -> {
                         if (!ensurePermission(Permission.SELL, "ليس لديك صلاحية الصرف أو البيع")) {
+                            playSound(PharmacySound.SCAN_ERROR)
                             return@launch
                         }
                         if (InventoryRules.classifyExpiryStatus(found.expiryDateMillis, System.currentTimeMillis()) == ExpiryStatus.EXPIRED) {
+                            playSound(PharmacySound.CRITICAL_ALERT)
                             showFlash(
                                 title = "دواء منتهي الصلاحية",
                                 subtitle = "${found.name} — محظور صرفه",
@@ -589,6 +626,7 @@ class PharmacyViewModel(
                             return@launch
                         }
                         if (found.quantity <= 0) {
+                            playSound(PharmacySound.CRITICAL_ALERT)
                             showFlash(
                                 title = "نفد من المخزون",
                                 subtitle = found.name,
@@ -598,6 +636,7 @@ class PharmacyViewModel(
                         }
                         val currentQty = controls.value.dispenseQuantities[found.id] ?: 0
                         if (currentQty >= found.quantity) {
+                            playSound(PharmacySound.SCAN_ERROR)
                             showFlash(
                                 title = "وصلت للحد المتاح (${found.quantity})",
                                 subtitle = found.name,
@@ -613,6 +652,8 @@ class PharmacyViewModel(
                             )
                         }
                         persistCurrentCart()
+                        playSound(PharmacySound.SCAN_SUCCESS)
+                        maybePlayLowStockPingOnce(found, newQty)
                         _events.emit(PharmacyUiEvent.ScanSuccessHaptic)
                         showFlash(
                             title = "تمت الإضافة • ${found.name}",
@@ -650,32 +691,42 @@ class PharmacyViewModel(
     }
 
     fun addToDispenseCart(medicine: Medicine, showFeedback: Boolean = false) {
-        if (!ensurePermission(Permission.SELL, "ليس لديك صلاحية إضافة أصناف للبيع")) return
+        if (!ensurePermission(Permission.SELL, "ليس لديك صلاحية إضافة أصناف للبيع")) {
+            playSound(PharmacySound.SCAN_ERROR)
+            return
+        }
         if (InventoryRules.classifyExpiryStatus(medicine.expiryDateMillis, System.currentTimeMillis()) == ExpiryStatus.EXPIRED) {
+            playSound(PharmacySound.CRITICAL_ALERT)
             emitMessage("لا يمكن صرف ${medicine.name} لأنه منتهي الصلاحية", isError = true)
             return
         }
         if (medicine.quantity <= 0) {
+            playSound(PharmacySound.CRITICAL_ALERT)
             emitMessage("الدواء ${medicine.name} نفد من المخزون", isError = true)
             return
         }
         val currentMap = controls.value.dispenseQuantities
         val existingQty = currentMap[medicine.id] ?: 0
         if (existingQty >= medicine.quantity) {
+            playSound(PharmacySound.SCAN_ERROR)
             emitMessage("لا توجد كمية إضافية متوفرة من ${medicine.name}", isError = true)
             return
         }
+        val newQty = existingQty + 1
         controls.update {
-            it.copy(dispenseQuantities = currentMap + (medicine.id to (existingQty + 1)))
+            it.copy(dispenseQuantities = currentMap + (medicine.id to newQty))
         }
         persistCurrentCart()
+        playSound(PharmacySound.SCAN_SUCCESS)
+        maybePlayLowStockPingOnce(medicine, newQty)
         if (showFeedback) {
-            emitMessage("أضيف ${medicine.name} للفاتورة (${existingQty + 1})")
+            emitMessage("أضيف ${medicine.name} للفاتورة ($newQty)")
         }
     }
 
     fun updateCartItemQuantity(medicine: Medicine, newQty: Int) {
         var cappedToMax = false
+        val oldQty = controls.value.dispenseQuantities[medicine.id] ?: 0
         controls.update { state ->
             val updated = state.dispenseQuantities.toMutableMap()
             when {
@@ -688,13 +739,20 @@ class PharmacyViewModel(
             }
             state.copy(dispenseQuantities = updated)
         }
-        if (cappedToMax) {
-            emitMessage("الحد الأقصى المتوفر هو ${medicine.quantity}", isError = true)
+        when {
+            newQty <= 0 && oldQty > 0 -> playSound(PharmacySound.ITEM_DELETE)
+            cappedToMax -> {
+                playSound(PharmacySound.SCAN_ERROR)
+                emitMessage("الحد الأقصى المتوفر هو ${medicine.quantity}", isError = true)
+            }
+            newQty != oldQty -> playSound(PharmacySound.QTY_TICK)
         }
         persistCurrentCart()
     }
 
     fun clearDispenseCart() {
+        val hadItems = controls.value.dispenseQuantities.isNotEmpty()
+        alertedLowStockIds.clear()
         clearPersistedCart()
         controls.update {
             it.copy(
@@ -704,6 +762,9 @@ class PharmacyViewModel(
                 dispenseNote = "",
                 lastScannedFlash = null,
             )
+        }
+        if (hadItems) {
+            playSound(PharmacySound.ITEM_DELETE)
         }
     }
 
@@ -743,6 +804,7 @@ class PharmacyViewModel(
                     )
                 ) {
                     is RepoResult.Success -> {
+                        alertedLowStockIds.clear()
                         clearPersistedCart()
                         controls.update {
                             it.copy(
@@ -756,11 +818,13 @@ class PharmacyViewModel(
                                 isCheckingOut = false,
                             )
                         }
+                        playSound(PharmacySound.CHECKOUT_SUCCESS)
                         _events.emit(PharmacyUiEvent.InvoiceCompletedHaptic)
                         emitMessage("تم إصدار الفاتورة ${res.value.invoice.invoiceNumber} وخصم المخزون")
                     }
                     is RepoResult.Error -> {
                         controls.update { it.copy(isCheckingOut = false) }
+                        playSound(PharmacySound.SCAN_ERROR)
                         emitMessage(res.message, isError = true)
                     }
                 }
@@ -837,10 +901,14 @@ class PharmacyViewModel(
             when (val res = repository.sellSingleWithInvoice(medicineId, amount, note, actor = actor)) {
                 is RepoResult.Success -> {
                     controls.update { it.copy(generatedInvoice = res.value) }
+                    playSound(PharmacySound.CHECKOUT_SUCCESS)
                     _events.emit(PharmacyUiEvent.InvoiceCompletedHaptic)
                     emitMessage("تم البيع وإصدار الفاتورة ${res.value.invoice.invoiceNumber}")
                 }
-                is RepoResult.Error -> emitMessage(res.message, isError = true)
+                is RepoResult.Error -> {
+                    playSound(PharmacySound.CRITICAL_ALERT)
+                    emitMessage(res.message, isError = true)
+                }
             }
         }
     }
@@ -850,6 +918,7 @@ class PharmacyViewModel(
         viewModelScope.launch {
             when (val res = repository.deleteMedicine(medicine, actor = actor)) {
                 is RepoResult.Success -> {
+                    alertedLowStockIds.remove(medicine.id)
                     controls.update { state ->
                         state.copy(
                             dispenseQuantities = state.dispenseQuantities - medicine.id,
@@ -860,10 +929,14 @@ class PharmacyViewModel(
                             },
                         )
                     }
+                    playSound(PharmacySound.ITEM_DELETE)
                     emitMessage("تم حذف ${medicine.name}")
                     onSuccess()
                 }
-                is RepoResult.Error -> emitMessage(res.message, isError = true)
+                is RepoResult.Error -> {
+                    playSound(PharmacySound.SCAN_ERROR)
+                    emitMessage(res.message, isError = true)
+                }
             }
         }
     }
@@ -989,32 +1062,17 @@ class PharmacyViewModel(
         }
     }
 
-    fun shareInvoice(invoiceWithItems: InvoiceWithItems) {
+    fun shareInvoice(invoiceWithItems: InvoiceWithItems, paidAmount: Double? = null) {
         val currency = controls.value.currencySymbol
         val pharmacyName = uiState.value.pharmacySettings.pharmacyName.ifBlank { "صيدليتي" }
-        val inv = invoiceWithItems.invoice
-        val sb = StringBuilder()
-        sb.appendLine("فاتورة $pharmacyName (${inv.invoiceStatus.labelAr})")
-        sb.appendLine("رقم الفاتورة: ${inv.invoiceNumber}")
-        sb.appendLine("التاريخ: ${inv.formattedDateTime()}")
-        if (inv.createdByName.isNotBlank()) sb.appendLine("الموظف: ${inv.createdByName}")
-        if (inv.customerName.isNotBlank()) sb.appendLine("العميل: ${inv.customerName}")
-        sb.appendLine("طريقة القيد: ${inv.paymentMethod}")
-        sb.appendLine("-----------------------------")
-        invoiceWithItems.items.forEach { item ->
-            sb.appendLine("${item.medicineName} | العدد: ${item.quantity} × ${"%.2f".format(item.unitSalePrice)} = ${"%.2f".format(item.lineTotal)} $currency")
-        }
-        sb.appendLine("-----------------------------")
-        sb.appendLine("المجموع الفرعي: ${"%.2f".format(inv.subtotal)} $currency")
-        if (inv.discountAmount > 0.0) {
-            sb.appendLine("الخصم: ${"%.2f".format(inv.discountAmount)} $currency")
-        }
-        sb.appendLine("الإجمالي الصافي: ${"%.2f".format(inv.netTotal)} $currency")
-        if (inv.isVoided && inv.voidReason.isNotBlank()) {
-            sb.appendLine("سبب الإلغاء: ${inv.voidReason}")
-        }
+        val text = com.example.util.InvoicePrinter.buildPlainTextReceipt(
+            invoiceWithItems = invoiceWithItems,
+            currency = currency,
+            pharmacyName = pharmacyName,
+            paidAmount = paidAmount,
+        )
         viewModelScope.launch {
-            _events.emit(PharmacyUiEvent.ShareInvoiceText(sb.toString(), inv.invoiceNumber))
+            _events.emit(PharmacyUiEvent.ShareInvoiceText(text, invoiceWithItems.invoice.invoiceNumber))
         }
     }
 
@@ -1076,13 +1134,19 @@ class PharmacyViewModel(
         private const val KEY_CURRENCY = "currency_symbol"
         private const val KEY_LAST_USERNAME = "last_username"
         private const val KEY_SAVED_CART = "saved_dispense_cart"
+        private const val KEY_THEME_MODE = "theme_mode"
 
         private fun loadInitialControls(prefs: SharedPreferences?): LocalControlsState {
             val currency = prefs?.getString(KEY_CURRENCY, "ر.س") ?: "ر.س"
             val lastUser = prefs?.getString(KEY_LAST_USERNAME, "").orEmpty()
+            val themeMode = AppThemeMode.fromStorageKey(prefs?.getString(KEY_THEME_MODE, null))
             val savedCartJson = prefs?.getString(KEY_SAVED_CART, null)
             if (savedCartJson.isNullOrBlank()) {
-                return LocalControlsState(currencySymbol = currency, rememberedUsername = lastUser)
+                return LocalControlsState(
+                    currencySymbol = currency,
+                    rememberedUsername = lastUser,
+                    themeMode = themeMode,
+                )
             }
             return runCatching {
                 val obj = JSONObject(savedCartJson)
@@ -1102,13 +1166,20 @@ class PharmacyViewModel(
                 LocalControlsState(
                     currencySymbol = currency,
                     rememberedUsername = lastUser,
+                    themeMode = themeMode,
                     dispenseQuantities = qtyMap,
                     customerName = obj.optString("customerName", ""),
                     paymentMethod = pm,
                     discountText = obj.optString("discountText", ""),
                     dispenseNote = obj.optString("dispenseNote", ""),
                 )
-            }.getOrDefault(LocalControlsState(currencySymbol = currency, rememberedUsername = lastUser))
+            }.getOrDefault(
+                LocalControlsState(
+                    currencySymbol = currency,
+                    rememberedUsername = lastUser,
+                    themeMode = themeMode,
+                ),
+            )
         }
     }
 

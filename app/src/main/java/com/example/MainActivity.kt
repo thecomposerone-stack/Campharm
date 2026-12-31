@@ -18,7 +18,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,10 +32,12 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.PharmacyDatabase
 import com.example.data.PharmacyRepository
 import com.example.ui.PharmacyApp
 import com.example.ui.PharmacyViewModel
+import com.example.ui.state.AppThemeMode
 import com.example.ui.theme.PharmacyTheme
 import java.io.File
 
@@ -60,7 +64,25 @@ class MainActivity : ComponentActivity() {
         )[PharmacyViewModel::class.java]
 
         setContent {
-            PharmacyTheme {
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val systemDark = isSystemInDarkTheme()
+            val useDarkTheme = when (uiState.themeMode) {
+                AppThemeMode.DAY_GLASS -> false
+                AppThemeMode.DARK -> true
+                AppThemeMode.SYSTEM -> systemDark
+            }
+            SideEffect {
+                val barStyle = if (useDarkTheme) {
+                    SystemBarStyle.dark(Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle,
+                )
+            }
+            PharmacyTheme(darkTheme = useDarkTheme) {
                 var pendingCrashLog by remember { mutableStateOf(initialCrashLog) }
                 PharmacyApp(viewModel = viewModel)
 

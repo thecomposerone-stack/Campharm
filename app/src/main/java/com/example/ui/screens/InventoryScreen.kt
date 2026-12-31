@@ -198,12 +198,12 @@ fun InventoryScreen(
                         }
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(50.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                         unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = semantic.border,
+                        focusedBorderColor = semantic.coral,
+                        unfocusedBorderColor = semantic.border.copy(alpha = 0.7f),
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -227,14 +227,14 @@ fun InventoryScreen(
                         shape = RoundedCornerShape(50.dp),
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                            selectedContainerColor = semantic.obsidian,
+                            selectedLabelColor = semantic.onObsidian,
                         ),
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
                             selected = selected,
                             borderColor = semantic.border,
-                            selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                            selectedBorderColor = semantic.obsidian,
                         ),
                         modifier = Modifier.testTag("inventory_filter_${filter.name.lowercase()}"),
                     )
@@ -329,10 +329,10 @@ fun InventoryScreen(
                     )
                 },
                 text = { Text("دواء جديد") },
-                shape = RoundedCornerShape(16.dp),
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 2.dp, pressedElevation = 4.dp),
+                shape = RoundedCornerShape(50.dp),
+                containerColor = semantic.obsidian,
+                contentColor = semantic.lime,
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp, pressedElevation = 6.dp),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(16.dp)

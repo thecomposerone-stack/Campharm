@@ -8,11 +8,12 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -49,7 +50,8 @@ import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RemoveShoppingCart
 import androidx.compose.material.icons.rounded.ShoppingBag
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -114,6 +116,8 @@ fun ScannerScreen(
     onClearCart: () -> Unit,
     onFinishAndCreateInvoice: () -> Unit,
     onGoToDispenseCart: () -> Unit,
+    isSoundMuted: Boolean = false,
+    onToggleSoundMute: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -146,7 +150,7 @@ fun ScannerScreen(
     }
 
     if (showManualDialog) {
-        AlertDialog(
+        com.example.ui.components.ScaleFadeDialog(
             onDismissRequest = { showManualDialog = false },
             title = { Text("إدخال باركود يدوياً") },
             text = {
@@ -184,7 +188,7 @@ fun ScannerScreen(
     }
 
     if (showCheckoutConfirm && uiState.dispenseCart.isNotEmpty()) {
-        AlertDialog(
+        com.example.ui.components.ScaleFadeDialog(
             onDismissRequest = { showCheckoutConfirm = false },
             title = { Text("تأكيد إصدار الفاتورة") },
             text = {
@@ -346,6 +350,16 @@ fun ScannerScreen(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     IconButton(
+                        onClick = onToggleSoundMute,
+                        modifier = Modifier.testTag("scanner_sound_mute_toggle"),
+                    ) {
+                        Icon(
+                            imageVector = if (isSoundMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                            contentDescription = if (isSoundMuted) "تشغيل أصوات الكاشير" else "كتم أصوات الكاشير",
+                            tint = if (isSoundMuted) Color(0xFFFFB4AB) else Color.White,
+                        )
+                    }
+                    IconButton(
                         onClick = { showManualDialog = true },
                         modifier = Modifier.testTag("scanner_manual_button"),
                     ) {
@@ -411,11 +425,17 @@ fun ScannerScreen(
                 }
             }
 
-            // Brief translucent flash banner whenever an item is scanned in continuous mode
+            // Brief translucent flash banner whenever an item is scanned in continuous mode:
+            // Errors appear instantly (0ms); regular scan confirmation fades in over 100ms.
+            val flashIsError = uiState.lastScannedFlash?.isError == true
             AnimatedVisibility(
                 visible = uiState.lastScannedFlash != null,
-                enter = fadeIn() + slideInVertically { -it / 2 },
-                exit = fadeOut() + slideOutVertically { -it / 2 },
+                enter = if (flashIsError) {
+                    EnterTransition.None
+                } else {
+                    fadeIn(tween(com.example.ui.components.PharmacyMotion.ALERT_INFO_MS, easing = com.example.ui.components.PharmacyMotion.Easing))
+                },
+                exit = fadeOut(tween(com.example.ui.components.PharmacyMotion.ALERT_INFO_MS, easing = com.example.ui.components.PharmacyMotion.Easing)),
             ) {
                 uiState.lastScannedFlash?.let { flash ->
                     Surface(
@@ -493,8 +513,8 @@ fun ScannerScreen(
                 // Compact translucent NotFound banner (never blocks scanning next product!)
                 AnimatedVisibility(
                     visible = uiState.scannerResult is ScannerLookupResult.NotFound,
-                    enter = fadeIn() + slideInVertically { it / 2 },
-                    exit = fadeOut() + slideOutVertically { it / 2 },
+                    enter = EnterTransition.None,
+                    exit = fadeOut(tween(com.example.ui.components.PharmacyMotion.ALERT_INFO_MS, easing = com.example.ui.components.PharmacyMotion.Easing)),
                 ) {
                     val notFound = uiState.scannerResult as? ScannerLookupResult.NotFound
                     if (notFound != null) {
@@ -561,8 +581,8 @@ fun ScannerScreen(
         // --- Non-dispense Result Sheet (CHECK / ADD_RESTOCK) ---
         AnimatedVisibility(
             visible = uiState.scannerMode != ScannerMode.DISPENSE && uiState.scannerResult != null,
-            enter = slideInVertically { it },
-            exit = slideOutVertically { it },
+            enter = com.example.ui.components.PharmacyMotion.panelEnter(),
+            exit = com.example.ui.components.PharmacyMotion.panelExit(),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()

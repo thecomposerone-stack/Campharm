@@ -21,7 +21,6 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,6 +54,7 @@ import com.example.data.model.Medicine
 import com.example.data.model.StockMovement
 import com.example.ui.components.ExpiryBadge
 import com.example.ui.components.MovementHistoryRow
+import com.example.ui.components.ScaleFadeDialog
 import com.example.ui.components.StockStatusBadge
 import com.example.ui.state.formatMoney
 import com.example.ui.theme.semanticColors
@@ -101,7 +101,7 @@ fun MedicineDetailSheet(
             StockDialogMode.SELL -> "الكمية المباعة (المتاح: ${medicine.quantity})"
             StockDialogMode.ADJUST -> "الرصيد الفعلي بعد الجرد"
         }
-        AlertDialog(
+        ScaleFadeDialog(
             onDismissRequest = { activeDialog = null },
             title = { Text(title) },
             text = {
@@ -161,7 +161,7 @@ fun MedicineDetailSheet(
     }
 
     if (showDeleteConfirm) {
-        AlertDialog(
+        ScaleFadeDialog(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text("حذف الدواء؟") },
             text = { Text("سيتم حذف «${medicine.name}» من قاعدة البيانات المحلية نهائياً.") },

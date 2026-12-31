@@ -130,6 +130,18 @@ sealed interface ScannerLookupResult {
     data class NotFound(val barcode: String) : ScannerLookupResult
 }
 
+enum class AppThemeMode(val storageKey: String, val labelAr: String) {
+    DAY_GLASS("day_glass", "نهاري زجاجي"),
+    DARK("dark", "ليلي"),
+    SYSTEM("system", "تلقائي"),
+    ;
+
+    companion object {
+        fun fromStorageKey(key: String?): AppThemeMode =
+            entries.firstOrNull { it.storageKey == key } ?: DAY_GLASS
+    }
+}
+
 data class PharmacyUiState(
     val isLoaded: Boolean = false,
     val isAuthChecked: Boolean = false,
@@ -167,6 +179,7 @@ data class PharmacyUiState(
     val pendingRestoreBackup: com.example.data.repo.BackupPreview? = null,
     val lastAutoBackupMillis: Long = 0L,
     val rememberedUsername: String = "",
+    val themeMode: AppThemeMode = AppThemeMode.DAY_GLASS,
 ) {
     fun can(permission: Permission): Boolean = currentUser?.hasPermission(permission) == true
     private val cartCalc
@@ -185,13 +198,16 @@ data class PharmacyUiState(
     val cartEstimatedProfit: Double get() = cartCalc.totalProfit
 }
 
-fun formatMoney(amount: Double, currency: String = "ر.س"): String {
-    val formatted = if (amount % 1.0 == 0.0) {
+fun formatAmountOnly(amount: Double): String {
+    return if (amount % 1.0 == 0.0) {
         String.format(Locale.ENGLISH, "%,.0f", amount)
     } else {
         String.format(Locale.ENGLISH, "%,.2f", amount)
     }
-    return "$formatted $currency"
+}
+
+fun formatMoney(amount: Double, currency: String = "ر.س"): String {
+    return "${formatAmountOnly(amount)} $currency"
 }
 
 fun computeMetricsAndAnalytics(

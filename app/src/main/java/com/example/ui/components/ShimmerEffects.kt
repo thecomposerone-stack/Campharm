@@ -58,7 +58,7 @@ fun MedicineCardSkeleton(modifier: Modifier = Modifier) {
     val semantic = MaterialTheme.semanticColors
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
         border = BorderStroke(1.dp, semantic.border),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
@@ -124,7 +124,7 @@ fun KpiGridSkeleton(modifier: Modifier = Modifier) {
                 repeat(2) {
                     Card(
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(24.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
                         border = BorderStroke(1.dp, semantic.border),
                         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),

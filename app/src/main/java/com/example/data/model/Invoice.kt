@@ -48,6 +48,13 @@ data class Invoice(
     fun formattedDate(): String {
         return SimpleDateFormat("yyyy/MM/dd", Locale.ENGLISH).format(Date(createdAtMillis))
     }
+
+    fun formattedTimeAr(): String {
+        val hhmm = SimpleDateFormat("hh:mm", Locale.ENGLISH).format(Date(createdAtMillis))
+        val amPm = SimpleDateFormat("a", Locale.ENGLISH).format(Date(createdAtMillis))
+        val period = if (amPm.equals("AM", ignoreCase = true)) "ص" else "م"
+        return "$hhmm $period"
+    }
 }
 
 enum class InvoiceStatus(val labelAr: String) {

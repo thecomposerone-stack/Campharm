@@ -4,6 +4,11 @@ on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      allow_new_key:
+        description: 'Generate a new debug key if secret is missing (requires uninstalling old app once)'
+        type: boolean
+        default: false
 
 jobs:
   build-debug-apk:
@@ -35,23 +40,36 @@ jobs:
 
       - name: Prepare debug keystore
         env:
-          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          KS_SECRET: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          KS_VAR: ${{ vars.DEBUG_KEYSTORE_BASE64 }}
+          ALLOW_NEW_KEY: ${{ inputs.allow_new_key || false }}
         run: |
+          FILE_OK="no"; [ -f debug.keystore.base64 ] && FILE_OK="yes"
+          SECRET_OK="no"; [ -n "${KS_SECRET:-}" ] && SECRET_OK="yes"
+          VAR_OK="no"; [ -n "${KS_VAR:-}" ] && VAR_OK="yes"
+          echo "Keystore sources -> file:$FILE_OK secret:$SECRET_OK variable:$VAR_OK"
+
+          USING_NEW_KEY="no"
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
               tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > debug.keystore
-            elif [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
-              printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > debug.keystore
+            elif [ -n "${KS_SECRET:-}" ]; then
+              printf '%s' "$KS_SECRET" | tr -d '\r\n ' | base64 --decode > debug.keystore
+            elif [ -n "${KS_VAR:-}" ]; then
+              printf '%s' "$KS_VAR" | tr -d '\r\n ' | base64 --decode > debug.keystore
+            elif [ "$ALLOW_NEW_KEY" = "true" ]; then
+              echo "WARNING: Generating a new debug keystore (uninstall old APK before installing this one)."
+              keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+              USING_NEW_KEY="yes"
             else
-              echo "ERROR: debug.keystore.base64 file and DEBUG_KEYSTORE_BASE64 secret are both missing!"
-              echo "Add the contents of debug.keystore.base64 as GitHub Secret DEBUG_KEYSTORE_BASE64 (Settings -> Secrets and variables -> Actions) to keep the exact APK signature."
+              echo "ERROR: DEBUG_KEYSTORE_BASE64 was not found in repo files, GitHub Secrets, or GitHub Variables."
               exit 1
             fi
           fi
           ACTUAL_SHA256="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | awk '/SHA256:/ {print $2; exit}')"
           echo "Signing keystore SHA-256: $ACTUAL_SHA256"
           EXPECTED_SHA256="7D:4C:8C:B9:0C:74:08:15:C9:0C:B8:E9:FC:2F:F0:61:D2:B3:35:91:3A:75:7D:E9:23:C1:9A:45:0C:D5:7C:3A"
-          if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
+          if [ "$USING_NEW_KEY" = "no" ] && [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
             echo "ERROR: Keystore fingerprint mismatch! Expected $EXPECTED_SHA256"
             exit 1
           fi
