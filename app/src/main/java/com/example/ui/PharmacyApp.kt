@@ -98,7 +98,10 @@ import java.util.Date
 import java.util.Locale
 import com.example.R
 import com.example.data.model.Medicine
+import com.example.domain.LicenseStore
+import com.example.domain.LicenseVerificationResult
 import com.example.domain.Permission
+import com.example.ui.screens.ActivationScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DispenseScreen
@@ -109,6 +112,7 @@ import com.example.ui.screens.MedicineDetailSheet
 import com.example.ui.screens.MedicineFormSheet
 import com.example.ui.screens.ScannerScreen
 import com.example.ui.screens.StaffManagementSheet
+import com.example.ui.state.AppThemeMode
 import com.example.ui.state.InventoryFilter
 import com.example.ui.state.ScannerMode
 import com.example.ui.components.PharmacyMotion
@@ -118,6 +122,7 @@ import com.example.ui.components.TopAlertBanner
 import com.example.ui.components.TopAlertState
 import com.example.ui.theme.GlassAmbientBackdrop
 import com.example.ui.theme.semanticColors
+import com.example.util.PharmacySound
 import com.example.util.PharmacySoundPlayer
 
 private object Routes {
@@ -166,6 +171,9 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
         fun toggleSoundMute() {
             isSoundMuted = soundPlayer.toggleMuted()
         }
+
+        val licenseStore = remember(context) { LicenseStore(context) }
+        var isAppActivated by remember(licenseStore) { mutableStateOf(licenseStore.isActivated()) }
 
         var activeTopAlert by remember { mutableStateOf<TopAlertState?>(null) }
         var alertSequence by remember { mutableLongStateOf(0L) }
@@ -344,6 +352,54 @@ fun PharmacyApp(viewModel: PharmacyViewModel) {
                     }
                 }
             }
+        }
+
+        // First-launch-only offline QR activation gate (blocks auth & main app until activated)
+        if (!isAppActivated) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                GlassAmbientBackdrop()
+                ActivationScreen(
+                    deviceId = licenseStore.displayDeviceId,
+                    initialLockoutSeconds = licenseStore.remainingLockoutSeconds(),
+                    isSoundMuted = isSoundMuted,
+                    onToggleSoundMute = ::toggleSoundMute,
+                    onToggleThemeMode = {
+                        viewModel.onThemeModeChanged(
+                            if (uiState.themeMode == AppThemeMode.DARK) {
+                                AppThemeMode.DAY_GLASS
+                            } else {
+                                AppThemeMode.DARK
+                            },
+                        )
+                    },
+                    onAttemptActivate = { raw ->
+                        val res = licenseStore.activate(raw)
+                        when (res) {
+                            is LicenseVerificationResult.Activated -> {
+                                soundPlayer.play(PharmacySound.CHECKOUT_SUCCESS)
+                                runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                            }
+                            is LicenseVerificationResult.InvalidCode -> {
+                                soundPlayer.play(PharmacySound.SCAN_ERROR)
+                            }
+                            is LicenseVerificationResult.LockedOut -> {
+                                soundPlayer.play(PharmacySound.CRITICAL_ALERT)
+                            }
+                        }
+                        res
+                    },
+                    onNotify = { msg, err -> showTopAlert(msg, isError = err) },
+                    onActivated = { isAppActivated = true },
+                )
+                TopAlertBanner(
+                    alert = activeTopAlert,
+                    onDismiss = { activeTopAlert = null },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(WindowInsets.safeDrawing),
+                )
+            }
+            return@CompositionLocalProvider
         }
 
         // Gate app behind initial Admin Setup or Login screen
